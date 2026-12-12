@@ -719,7 +719,7 @@ pub enum ChatStatus {
 /// Evento que el hilo dueño (o el de imágenes) publica a la UI.
 #[derive(Clone, Debug)]
 pub enum ChatEvent {
-    Message(ChatMessage),
+    Message(Box<ChatMessage>),
     System {
         text: String,
         error: bool,
@@ -1131,7 +1131,7 @@ fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<Anima
             continue;
         };
         let delay = frame.delay();
-        for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+        for pixel in frame.buffer_mut().as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         frames.push(Arc::new(gpui_kit::RenderImage::new(vec![frame])));
@@ -1178,7 +1178,7 @@ fn static_frame(bytes: &[u8], format: ImageFormat) -> Option<Arc<gpui_kit::Rende
     let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
     image.apply_orientation(orientation);
     let mut data = image.into_rgba8();
-    for pixel in data.chunks_exact_mut(4) {
+    for pixel in data.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Some(Arc::new(gpui_kit::RenderImage::new(vec![
@@ -1373,7 +1373,7 @@ fn handle_line(
     *next_id = next_id.saturating_add(1);
     send_event(
         events,
-        ChatEvent::Message(ChatMessage {
+        ChatEvent::Message(Box::new(ChatMessage {
             segments: message_segments(&parsed.message, parsed.emotes_tag.as_deref(), true),
             badges: parsed.badges,
             emote_ids,
@@ -1388,7 +1388,7 @@ fn handle_line(
             color: parsed.color,
             text: parsed.message,
             is_action: parsed.is_action,
-        }),
+        })),
     );
 }
 

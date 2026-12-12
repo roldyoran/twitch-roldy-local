@@ -568,10 +568,10 @@ impl AppState {
         for line in &self.chat_lines {
             if let ChatLine::Message(msg) = line {
                 for id in &msg.emote_ids {
-                    if let Some(anim) = self.emote_images.get(id) {
-                        if let Some(ms) = anim.next_change_in(now - msg.received_ms) {
-                            best = Some(best.map_or(ms, |current| current.min(ms)));
-                        }
+                    if let Some(anim) = self.emote_images.get(id)
+                        && let Some(ms) = anim.next_change_in(now - msg.received_ms)
+                    {
+                        best = Some(best.map_or(ms, |current| current.min(ms)));
                     }
                 }
             }
@@ -618,7 +618,7 @@ impl AppState {
     fn on_chat_event(&mut self, event: ChatEvent) -> bool {
         match event {
             ChatEvent::Message(msg) => {
-                self.chat_lines.push(ChatLine::Message(Box::new(msg)));
+                self.chat_lines.push(ChatLine::Message(msg));
                 self.trim_chat();
                 true
             }
