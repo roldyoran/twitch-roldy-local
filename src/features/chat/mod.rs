@@ -1038,21 +1038,22 @@ pub fn decode_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
 /// la animación interna de GPUI solo avanza con la ventana enfocada por el
 /// sistema operativo, y una overlay capturada en OBS detrás del juego
 /// nunca lo está — el GIF quedaba congelado en el primer frame. Por eso
-/// los frames se decodifican acá y la vista elige por reloj
-/// (`frame_at`), con el ticker repintando a 50 ms cuando hay animados
-/// visibles. Sirve igual para los sprites de la fase 3.
+/// los frames se decodifican con la crate `image` (la misma que GPUI usa
+/// por dentro) envueltos en el `RenderImage` nativo de GPUI, sin
+/// re-codificar a PNG, y la vista elige por reloj (`frame_at`). Sirve
+/// igual para los sprites de la fase 3.
 #[derive(Clone, Debug)]
 pub struct AnimatedEmote {
-    pub frames: Vec<Arc<Image>>,
+    pub frames: Vec<Arc<gpui_kit::RenderImage>>,
     /// Delay de cada frame en ms (0 = «sin delay»: se trata como 100 ms).
     pub delays_ms: Vec<u32>,
 }
 
 impl AnimatedEmote {
     /// Imagen de un solo frame (PNG o GIF/WebP estático).
-    pub fn single(image: Arc<Image>) -> Self {
+    pub fn single(frame: Arc<gpui_kit::RenderImage>) -> Self {
         Self {
-            frames: vec![image],
+            frames: vec![frame],
             delays_ms: vec![0],
         }
     }
@@ -1062,7 +1063,7 @@ impl AnimatedEmote {
     }
 
     /// Frame visible a `elapsed_ms` de entrar el mensaje (ciclo completo).
-    pub fn frame_at(&self, elapsed_ms: i64) -> Option<&Arc<Image>> {
+    pub fn frame_at(&self, elapsed_ms: i64) -> Option<&Arc<gpui_kit::RenderImage>> {
         let index = frame_index_at(&self.delays_ms, elapsed_ms);
         self.frames.get(index).or_else(|| self.frames.first())
     }
@@ -1118,34 +1119,22 @@ pub fn frame_boundary_in(delays_ms: &[u32], elapsed_ms: i64) -> Option<i64> {
     None
 }
 
+/// Recolecta los frames de un GIF/WebP animado como `RenderImage` de un
+/// frame cada uno, con el mismo tratamiento que GPUI da por dentro
+/// (RGBA→BGRA, ver `decode_animated_frames` en gpui-pre): cero
+/// re-codificación y cero pérdida frente a los píxeles del GIF original.
 fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<AnimatedEmote> {
-    use image::ImageEncoder as _;
-
     let mut frames = Vec::new();
     let mut delays_ms = Vec::new();
     for frame in decoder.into_frames() {
-        let Ok(frame) = frame else {
+        let Ok(mut frame) = frame else {
             continue;
         };
         let delay = frame.delay();
-        let buffer = frame.into_buffer();
-        let (width, height) = (buffer.width(), buffer.height());
-        let mut png_bytes = Vec::new();
-        {
-            let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
-            if encoder
-                .write_image(
-                    buffer.as_raw(),
-                    width,
-                    height,
-                    image::ExtendedColorType::Rgba8,
-                )
-                .is_err()
-            {
-                return None;
-            }
+        for pixel in frame.buffer_mut().chunks_exact_mut(4) {
+            pixel.swap(0, 2);
         }
-        frames.push(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)));
+        frames.push(Arc::new(gpui_kit::RenderImage::new(vec![frame])));
         delays_ms.push(u32::try_from(Duration::from(delay).as_millis()).unwrap_or(u32::MAX));
     }
     if frames.len() > 1 {
@@ -1169,19 +1158,46 @@ fn decode_webp_frames(bytes: &[u8]) -> Option<AnimatedEmote> {
     collect_frames(decoder)
 }
 
-/// Decodifica un emote en frames: GIF/WebP animados se trocean (frame a
-/// PNG en memoria, una sola vez al bajar); el resto queda como imagen
-/// única. `None` si no es una imagen reconocible.
+/// Un frame estático como `RenderImage`, con el mismo camino que GPUI
+/// usa por dentro para PNG/JPEG/GIF/WebP estáticos (orientación EXIF
+/// incluida; los emotes de Twitch no la traen, pero cuesta lo mismo).
+fn static_frame(bytes: &[u8], format: ImageFormat) -> Option<Arc<gpui_kit::RenderImage>> {
+    let format = match format {
+        ImageFormat::Png => image::ImageFormat::Png,
+        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        ImageFormat::Gif => image::ImageFormat::Gif,
+        ImageFormat::Webp => image::ImageFormat::WebP,
+        _ => return None,
+    };
+    let decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(orientation);
+    let mut data = image.into_rgba8();
+    for pixel in data.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(gpui_kit::RenderImage::new(vec![
+        image::Frame::new(data),
+    ])))
+}
+
+/// Decodifica un emote en frames: GIF/WebP animados se trocean en
+/// `RenderImage` por frame (una sola vez al bajar); el resto queda como
+/// imagen única. `None` si no es una imagen reconocible.
 pub fn decode_emote(bytes: Vec<u8>) -> Option<AnimatedEmote> {
-    let animated = match sniff_image_format(&bytes) {
-        Some(ImageFormat::Gif) => decode_gif_frames(&bytes),
-        Some(ImageFormat::Webp) => decode_webp_frames(&bytes),
+    let format = sniff_image_format(&bytes)?;
+    let animated = match format {
+        ImageFormat::Gif => decode_gif_frames(&bytes),
+        ImageFormat::Webp => decode_webp_frames(&bytes),
         _ => None,
     };
     if let Some(anim) = animated {
         return Some(anim);
     }
-    decode_image(bytes).map(AnimatedEmote::single)
+    static_frame(&bytes, format).map(AnimatedEmote::single)
 }
 
 // ── Hilo de imágenes ──────────────────────────────────────────────────────

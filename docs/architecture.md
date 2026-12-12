@@ -71,7 +71,8 @@ Tarea GPUI ── async-channel (256) ── AppState::on_chat_event (recorta,
 - El hilo de imágenes va separado del WebSocket a propósito: una
   descarga lenta nunca retrasa el PONG. Los hilos mandan bytes; la UI
   decodifica (`decode_image` para badges; `decode_emote` trocea los
-  GIF/WebP animados en frames PNG) y guarda los `Arc<Image>`.
+  GIF/WebP animados en `RenderImage` de GPUI por frame, con la crate
+  `image` — el mismo camino que GPUI usa por dentro, sin re-codificar).
 - Los emotes animados no usan la animación interna de GPUI (exige la
   ventana enfocada por el SO y una overlay en OBS nunca lo está): la
   vista elige el frame por reloj desde `received_ms`, los segmentos de
