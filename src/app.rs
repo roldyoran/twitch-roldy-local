@@ -15,7 +15,7 @@ use async_channel::Receiver;
 use gpui_kit::*;
 
 use crate::features::chat::{
-    ChatEvent, ChatLine, ChatService, ChatStatus, decode_png, effective_max_messages,
+    ChatEvent, ChatLine, ChatService, ChatStatus, decode_image, effective_max_messages,
 };
 use crate::features::countdown::CountdownTimer;
 use crate::features::counter::{CounterEvent, CounterPollConfig, CounterService};
@@ -565,7 +565,7 @@ impl AppState {
                 if self.emote_images.contains_key(&id) {
                     return false;
                 }
-                match decode_png(bytes) {
+                match decode_image(bytes) {
                     Some(image) => {
                         self.emote_images.insert(id, image);
                         true
@@ -577,7 +577,7 @@ impl AppState {
                 if self.badge_images.contains_key(&key) {
                     return false;
                 }
-                match decode_png(bytes) {
+                match decode_image(bytes) {
                     Some(image) => {
                         self.badge_images.insert(key, image);
                         true

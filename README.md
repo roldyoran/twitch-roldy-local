@@ -42,11 +42,12 @@ derecha la vista previa en vivo, tal y como salen en OBS. Con el grupo
 **Chat** abierto, la vista previa es la caja del chat (mensajes reales, o
 los 8 ejemplos de la web si todavía no llegó ninguno).
 
-1. En **Counter**, escribe tu cuenta de Twitch y pulsa **«Guardar canal»**
-   (un canal válido también se aplica solo al escribir). Es el mismo canal
-   para todo: contador, chat y, en la fase 3, las mascotas. El contador
-   consulta `decapi.me` al abrir y luego cada `refreshSec` (10–120 s); el
-   chat se conecta al instante a `irc-ws.chat.twitch.tv`.
+1. En el botón de la cuenta de Twitch, **siempre visible arriba a la
+   derecha**, escribe tu cuenta y pulsa **«Guardar canal»** (un canal
+   válido también se aplica solo al escribir). Ese único canal es al que
+   se conecta todo: el contador (`decapi.me`, cada `refreshSec` de
+   10–120 s), el chat (`irc-ws.chat.twitch.tv`) y, en la fase 3, las
+   mascotas.
 2. En **Counter**, **Cuenta atrás** o **Chat**, pulsa **«Abrir ventana»**.
    La ventana de la cuenta atrás además **empieza a correr** al abrirse,
    igual que la fuente de navegador al hacerse visible.

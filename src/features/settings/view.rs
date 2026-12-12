@@ -331,6 +331,71 @@ impl SettingsView {
         cx.notify();
     }
 
+    /// Cuenta de Twitch, siempre visible arriba a la derecha: es la única
+    /// fuente del canal (el mismo `channel_input` de siempre, movido acá
+    /// desde el grupo Counter). `settings.channel` alimenta el polling del
+    /// Counter y la conexión WebSocket del chat —y mañana Pets—, así que
+    /// todo widget se conecta siempre a esta cuenta.
+    fn channel_pill(&self, cx: &mut Context<Self>) -> Div {
+        let mut pill = div()
+            .absolute()
+            .top(px(12.))
+            .right(px(12.))
+            .w(px(330.))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p(px(8.))
+            .rounded(px(12.))
+            .bg(ui::settings_panel())
+            .border_1()
+            .border_color(ui::settings_panel_border())
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(ui::settings_icon(
+                        "icons/users.svg",
+                        14.,
+                        ui::settings_muted(),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.channel_input)),
+                    )
+                    .child(
+                        ui::settings_button(
+                            "corner-save-channel",
+                            Some("icons/check.svg"),
+                            "Guardar canal",
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                                this.save_channel(cx);
+                            }),
+                        ),
+                    ),
+            );
+        if let Some(feedback) = &self.channel_feedback {
+            pill = pill.child(
+                div()
+                    .text_xs()
+                    .text_color(if self.channel_feedback_error {
+                        ui::danger()
+                    } else {
+                        ui::success()
+                    })
+                    .child(feedback.clone()),
+            );
+        }
+        pill
+    }
+
     fn toggle_chat_window(&self, cx: &mut Context<Self>) {
         let open = self.state.read(cx).chat_window.is_some();
         if open {
@@ -565,37 +630,10 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(ui::settings_sub_label("icons/users.svg", "Cuenta de Twitch"))
-            .child(Input::new(&self.channel_input))
-            .child(ui::settings_hint(
-                "Sin @ alcanza: acepta # o @ delante. Este mismo canal usarán el Counter, el chat y las mascotas (una sola conexión).",
-            ))
-            .child(
-                ui::settings_button(
-                    "ct-save-channel",
-                    Some("icons/check.svg"),
-                    "Guardar canal",
-                )
-                .w_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                        this.save_channel(cx);
-                    }),
-                ),
-            )
-            .child(
-                self.channel_feedback.as_ref().map_or_else(
-                    || div(),
-                    |feedback| {
-                        div().text_xs().text_color(if self.channel_feedback_error {
-                            ui::danger()
-                        } else {
-                            ui::success()
-                        }).child(feedback.clone())
-                    },
-                ),
-            )
+            .child(ui::settings_hint(format!(
+                "Cuenta actual: #{}. Se escribe y se guarda en el botón de arriba a la derecha, siempre visible: ese único canal es al que se conectan el Counter, el chat y (en la fase 3) las mascotas.",
+                settings.channel
+            )))
             .child(
                 div()
                     .flex()
@@ -1023,7 +1061,7 @@ impl SettingsView {
                 ),
             )
             .child(ui::settings_hint(format!(
-                "Cuenta de Twitch: #{} (se escribe y se guarda en el grupo Counter, un solo canal para todos).",
+                "Cuenta de Twitch: #{} (la del botón de arriba a la derecha, siempre visible y siempre la misma para todo).",
                 settings.channel
             )))
             .child(Self::choice_row(
@@ -1785,7 +1823,8 @@ impl Render for SettingsView {
             .bg(ui::window_bg())
             .text_color(ui::fg())
             .child(self.left_column(cx))
-            .child(self.preview(&settings, cx));
+            .child(self.preview(&settings, cx))
+            .child(self.channel_pill(cx));
 
         if show_help {
             root = root.child(self.obs_help(cx));

@@ -995,13 +995,29 @@ pub fn is_png(bytes: &[u8]) -> bool {
     bytes.len() > PNG_SIGNATURE.len() && bytes.starts_with(&PNG_SIGNATURE)
 }
 
-/// Decodifica un PNG en memoria. Consume los bytes para no copiarlos; lo
-/// llama la UI al recibir la imagen, nunca un hilo dueño.
-pub fn decode_png(bytes: Vec<u8>) -> Option<Arc<Image>> {
-    if !is_png(&bytes) {
-        return None;
+/// Formato de una imagen por su firma. Twitch devuelve PNG para los emotes
+/// estáticos pero GIF (a veces WebP) para los animados, en la misma URL
+/// `3.0`: aceptar solo PNG dejaba el texto alternativo para siempre en
+/// cada emote animado. GPUI reproduce los frames de GIF/WebP animados.
+pub fn sniff_image_format(bytes: &[u8]) -> Option<ImageFormat> {
+    if is_png(bytes) {
+        Some(ImageFormat::Png)
+    } else if bytes.len() > 6 && (&bytes[..6] == b"GIF87a" || &bytes[..6] == b"GIF89a") {
+        Some(ImageFormat::Gif)
+    } else if bytes.len() > 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        Some(ImageFormat::Webp)
+    } else {
+        None
     }
-    Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
+}
+
+/// Decodifica una imagen (PNG/GIF/WebP) según su firma. Consume los bytes
+/// para no copiarlos; lo llama la UI al recibir la imagen, nunca un hilo
+/// dueño. Los archivos ya cacheados como `{id}.png` con bytes GIF se
+/// decodifican igual: manda el contenido, no la extensión.
+pub fn decode_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
+    let format = sniff_image_format(&bytes)?;
+    Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
 // ── Hilo de imágenes ──────────────────────────────────────────────────────
@@ -1611,5 +1627,21 @@ mod tests {
         assert!(is_png(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1]));
         assert!(!is_png(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]));
         assert_eq!(mock_messages().len(), 8);
+    }
+
+    #[test]
+    fn formatos_por_firma_para_emotes_animados() {
+        // Un GIF89a mínimo (1×1) y un WebP mínimo: Twitch los usa en la
+        // misma URL 3.0 cuando el emote es animado.
+        let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
+        let webp: &[u8] = b"RIFF\x0e\x00\x00\x00WEBPVP8 \x04\x00\x00\x00\x10\x00\x00\x00";
+        assert_eq!(sniff_image_format(gif), Some(ImageFormat::Gif));
+        assert_eq!(sniff_image_format(webp), Some(ImageFormat::Webp));
+        let png = [0x89u8, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1];
+        assert_eq!(sniff_image_format(&png), Some(ImageFormat::Png));
+        assert_eq!(sniff_image_format(b"no es imagen"), None);
+        // Y decodifican sin rechazar (antes el GIF quedaba como texto).
+        assert!(decode_image(gif.to_vec()).is_some());
+        assert!(decode_image(b"basura".to_vec()).is_none());
     }
 }

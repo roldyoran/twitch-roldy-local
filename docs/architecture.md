@@ -21,7 +21,10 @@ Monolito modular por features, con la misma forma que `pngtuber-lite`
 ## Ventanas
 
 - **Ajustes** (`Twitch Roldy Local`, opaca): panel + vista previa. La X
-  cierra toda la app.
+  cierra toda la app. La cuenta de Twitch vive en un botón fijo arriba a
+  la derecha (siempre visible, fuera del scroll de grupos): es el mismo
+  `channel_input` y la única fuente del canal — `settings.channel`
+  alimenta el polling del Counter y el WebSocket del chat/Pets.
 - **Cuenta atrás** (`Roldy · Cuenta atrás`, transparente): abrirla la pone
   en marcha si no lo está o ya terminó (paridad con la web). Cerrarla con la
   X o desde ajustes la quita; el temporizador se conserva.
