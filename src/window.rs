@@ -9,6 +9,7 @@
 use gpui_kit::*;
 
 use crate::app::AppState;
+use crate::features::chat::ChatOverlayView;
 use crate::features::countdown::CountdownOverlayView;
 use crate::features::counter::CounterOverlayView;
 use crate::features::settings::SettingsView;
@@ -19,6 +20,8 @@ pub const CONTROL_TITLE: &str = "Twitch Roldy Local";
 pub const COUNTDOWN_TITLE: &str = "Roldy · Cuenta atrás";
 /// Título único de la ventana del contador en OBS.
 pub const COUNTER_TITLE: &str = "Roldy · Counter";
+/// Título único de la ventana del chat en OBS.
+pub const CHAT_TITLE: &str = "Roldy · Chat";
 
 fn options(
     title: &'static str,
@@ -164,6 +167,47 @@ pub fn open_counter(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<()>
 /// Cierra la ventana del contador si estaba abierta.
 pub fn close_counter(state: &Entity<AppState>, cx: &mut App) {
     let handle = state.update(cx, |state, _| state.counter_window.take());
+    if let Some(handle) = handle {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Abre la ventana del chat (o la trae al frente). El ancho inicial sale
+/// del ajuste `width` del esquema, como el ancho de la fuente en la web.
+pub fn open_chat(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<()> {
+    let already_open = state.read(cx).chat_window.is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, _| window.activate_window())
+            .is_ok()
+    });
+    if already_open {
+        return Ok(());
+    }
+
+    let width = f32::from(state.read(cx).settings.chat.width.max(280));
+    let view_state = state.clone();
+    let clear_state = state.clone();
+    let opts = options(CHAT_TITLE, width, 600., 280., 220., true, cx);
+    let handle = cx.open_window(opts, move |_, cx| {
+        cx.new(|cx| ChatOverlayView::new(view_state, cx))
+    })?;
+    let handle: AnyWindowHandle = handle.into();
+    let _ = handle.update(cx, |_, window, cx| {
+        window.on_window_should_close(cx, move |_, cx| {
+            clear_state.update(cx, |state, _| state.chat_window = None);
+            true
+        });
+        window.set_window_title(CHAT_TITLE);
+        crate::win32::set_window_icon(window);
+        crate::win32::prepare_capture(window);
+    });
+    state.update(cx, |state, _| state.chat_window = Some(handle));
+    Ok(())
+}
+
+/// Cierra la ventana del chat si estaba abierta.
+pub fn close_chat(state: &Entity<AppState>, cx: &mut App) {
+    let handle = state.update(cx, |state, _| state.chat_window.take());
     if let Some(handle) = handle {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }

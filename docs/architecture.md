@@ -15,6 +15,7 @@ Monolito modular por features, con la misma forma que `pngtuber-lite`
 | `features/settings` | esquema v1 completo (4 módulos), rutas, escritura atómica y la ventana de ajustes con vista previa | abrir ventanas overlay |
 | `features/countdown` | formato de reloj y deadline puros con tests; `box_view` compartida | red |
 | `features/counter` | URL y parseo puros; **hilo dueño** con polling a decapi.me | tocar GPUI |
+| `features/chat` | parser IRC, badges y segmentos puro con tests; **hilo dueño** WebSocket (una conexión) + **hilo de imágenes** (gist de badges y PNG a caché acotada en disco); `box_view` compartida | tocar GPUI desde los hilos (mandan bytes; decodifica la UI) |
 | `shared/ui` | tokens y piezas visuales | conocer features |
 
 ## Ventanas
@@ -25,6 +26,9 @@ Monolito modular por features, con la misma forma que `pngtuber-lite`
   en marcha si no lo está o ya terminó (paridad con la web). Cerrarla con la
   X o desde ajustes la quita; el temporizador se conserva.
 - **Counter** (`Roldy · Counter`, transparente).
+- **Chat** (`Roldy · Chat`, transparente, ancho inicial del ajuste `width`):
+  anclado abajo como el overlay web (`column-reverse`); con el grupo Chat
+  abierto en ajustes, la vista previa ocupa el escenario.
 
 La vista previa y la ventana overlay usan el mismo `box_view` del feature:
 no hay dos implementaciones del dibujo.
@@ -47,12 +51,30 @@ Hilo dueño del Counter ── dormido en recv_timeout(intervalo)
 
 Tarea GPUI (ticker) ── timer 200/500 ms ── AppState::tick_countdown → notify
         solo cuando cambia el segundo mostrado
+        └── mismo ticker: expire_chat (message_timeout, 0 = fijo)
+
+Hilo dueño del Chat ── tungstenite bloqueante (timeout de lectura 1 s para
+        │                aplicar cambios de canal en canales quietos)
+        │  PING→PONG en el acto · reconexión 5 s interrumpible por canal nuevo
+        ▼  PRIVMSG/CLEARCHAT/CLEARMSG ya parseados
+Hilo de imágenes ── pide emotes/badges, descarga una vez a cache/ (tope
+        │            500 archivos / 32 MB por subcarpeta, expulsa los antiguos)
+        ▼  PNG en bytes
+
+Tarea GPUI ── async-channel (256) ── AppState::on_chat_event (recorta,
+             decodifica PNG una vez, deduplica) → notify por lotes
 ```
 
+- El hilo de imágenes va separado del WebSocket a propósito: una
+  descarga lenta nunca retrasa el PONG. Los hilos mandan bytes; la UI
+  decodifica con `decode_png` y guarda el `Arc<Image>`.
+
 - El hilo del Counter nunca toca GPUI; la UI nunca toca la red.
-- En fase 2, el chat seguirá el mismo patrón: un hilo dueño con el
-  WebSocket (bloqueante) alimentando el mismo canal de eventos, compartido
-  con Pets.
+- El chat sigue el mismo patrón desde la fase 2: un hilo dueño con el
+  WebSocket bloqueante (`tungstenite`, mismo rustls que `ureq`) y un
+  segundo hilo para las imágenes, ambos publicando al canal de eventos
+  del chat. La conexión es única y la fase 3 (Pets) consumirá los mismos
+  eventos sin abrir otra.
 - El ticker de la cuenta atrás duerme 500 ms sin temporizador en marcha y
   200 ms corriendo, y solo notifica si el segundo dibujado cambió.
 
@@ -60,7 +82,11 @@ Tarea GPUI (ticker) ── timer 200/500 ms ── AppState::tick_countdown → 
 
 ```text
 %APPDATA%\twitch-roldy-local\
-└── settings.json      esquema v1 (canal + countdown + counter + chat + pets)
+├── settings.json      esquema v1 (canal + countdown + counter + chat + pets)
+└── cache\             (fase 2: una descarga por imagen, tope por subcarpeta)
+    ├── badges.json        gist de badges (mapa set→versión→URL)
+    ├── badges\*.png      insignias por set-version
+    └── emotes\*.png      emotes por id
 ```
 
 - JSON corrupto o `schema_version != 1` → valores por defecto de la web.
@@ -80,6 +106,12 @@ flowchart LR
     Tick -->|notify al cambiar el segundo| Views2["ajustes + overlay Countdown"]
     Views --> Box1["counter::box_view"]
     Views2 --> Box2["countdown::box_view"]
+    Twitch["Twitch IRC (WS)"] -->|PRIVMSG ya parseado| Owner2["Hilo dueño Chat"]
+    Owner2 -->|async-channel (256)| Pump2["AppState.on_chat_event"]
+    Owner2 -->|pide emote/badge| Img["Hilo de imágenes (caché en disco)"]
+    Img -->|PNG en bytes| Pump2
+    Pump2 -->|notify por lotes| Views3["ajustes (previa) + overlay Chat"]
+    Views3 --> Box3["chat::box_view"]
 ```
 
 ## Reglas de dependencia

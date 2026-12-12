@@ -326,17 +326,28 @@ impl Settings {
         ct.icon_size = ct.icon_size.clamp(24, 96);
         ct.refresh_sec = ct.refresh_sec.clamp(10, 120);
 
+        // Rangos exactos de la web (`parseChatConfig`); la fase 1 dejó un
+        // margen más amplio porque el chat todavía no se dibujaba.
         let ch = &mut self.chat;
-        ch.font_size = ch.font_size.clamp(10, 40);
+        ch.font_size = ch.font_size.clamp(12, 32);
         sanitize_color(&mut ch.text_color, "#ffffff");
         sanitize_color(&mut ch.bg_color, "#0a0a0a");
         sanitize_color(&mut ch.custom_username_color, "#38b6ff");
         ch.bg_opacity = sanitize_factor(ch.bg_opacity, 0.65);
-        ch.border_radius = ch.border_radius.min(48);
-        ch.emote_scale = sanitize_factor(ch.emote_scale, 0.85);
-        ch.animation_duration = sanitize_factor(ch.animation_duration, 0.35);
-        ch.max_messages = ch.max_messages.clamp(1, 60);
-        ch.width = ch.width.clamp(180, 900);
+        ch.border_radius = ch.border_radius.min(24);
+        ch.emote_scale = if ch.emote_scale.is_finite() {
+            ch.emote_scale.clamp(0.75, 2.0)
+        } else {
+            0.85
+        };
+        ch.animation_duration = if ch.animation_duration.is_finite() {
+            ch.animation_duration.clamp(0.1, 2.0)
+        } else {
+            0.35
+        };
+        ch.max_messages = ch.max_messages.clamp(10, 200);
+        ch.width = ch.width.clamp(280, 800);
+        ch.message_timeout = ch.message_timeout.min(300);
 
         let pt = &mut self.pets;
         pt.max_pets = pt.max_pets.clamp(1, 64);
@@ -436,10 +447,13 @@ pub fn normalize_channel(text: &str) -> Option<String> {
 }
 
 /// Rutas de datos: `%APPDATA%\twitch-roldy-local` o equivalente XDG/HOME.
+/// La caché de imágenes del chat (fase 2) vive en `cache/` bajo la misma
+/// carpeta: `cache/badges.json`, `cache/badges/*.png` y `cache/emotes/*.png`.
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub dir: PathBuf,
     pub settings: PathBuf,
+    pub cache: PathBuf,
 }
 
 impl Paths {
@@ -453,6 +467,7 @@ impl Paths {
         let dir = base.join("twitch-roldy-local");
         Self {
             settings: dir.join("settings.json"),
+            cache: dir.join("cache"),
             dir,
         }
     }
@@ -547,7 +562,7 @@ mod tests {
         assert_eq!(s.countdown.text_color, "#ffffff");
         assert_eq!(s.counter.refresh_sec, 10);
         assert_eq!(s.counter.icon_color, "#9C27B0");
-        assert_eq!(s.chat.max_messages, 1);
+        assert_eq!(s.chat.max_messages, 10);
         assert_eq!(s.pets.allowed_gens, vec![1, 3]);
         assert_eq!(font_system_name("pixel"), "Press Start 2P");
         assert_eq!(font_system_name("desconocida"), "Segoe UI");

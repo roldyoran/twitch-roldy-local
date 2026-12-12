@@ -17,9 +17,10 @@ viven en **un solo proceso**, comparten **una sola conexión** a Twitch y una
 mismo equipo; el presupuesto de este proyecto está en
 [`docs/benchmarks.md`](docs/benchmarks.md).
 
-**Estado: Fase 1** — Cuenta atrás y Counter funcionales. El esquema de
-ajustes ya incluye Chat y Pets con los valores de la web, para que las
-fases 2 (chat) y 3 (mascotas) no cambien el formato.
+**Estado: Fase 2 implementada** — Cuenta atrás, Counter y Chat funcionales
+(pendiente: CI en verde y prueba humana en OBS). El esquema de ajustes ya
+incluye Pets con los valores de la web, para que la fase 3 no cambie el
+formato.
 
 ## Instalación
 
@@ -34,18 +35,25 @@ Actions.
 > `cargo build --release` ya produce el binario final. El `.exe` usa el
 > subsistema de Windows: al abrirlo **no** aparece una ventana de consola.
 
-## Uso (Fase 1)
+## Uso (Fases 1–2)
 
 La app abre la ventana de ajustes: a la izquierda el panel de grupos y a la
-derecha la vista previa en vivo de las dos pastillas, tal y como salen en OBS.
+derecha la vista previa en vivo, tal y como salen en OBS. Con el grupo
+**Chat** abierto, la vista previa es la caja del chat (mensajes reales, o
+los 8 ejemplos de la web si todavía no llegó ninguno).
 
-1. En **Counter**, escribe tu canal (el mismo para todo). El contador
-   consulta `decapi.me` al abrir y luego cada `refreshSec` (10–120 s).
-2. En **Counter** o **Cuenta atrás**, pulsa **«Abrir ventana»**. La ventana
-   de la cuenta atrás además **empieza a correr** al abrirse, igual que la
-   fuente de navegador al hacerse visible.
+1. En **Counter**, escribe tu cuenta de Twitch y pulsa **«Guardar canal»**
+   (un canal válido también se aplica solo al escribir). Es el mismo canal
+   para todo: contador, chat y, en la fase 3, las mascotas. El contador
+   consulta `decapi.me` al abrir y luego cada `refreshSec` (10–120 s); el
+   chat se conecta al instante a `irc-ws.chat.twitch.tv`.
+2. En **Counter**, **Cuenta atrás** o **Chat**, pulsa **«Abrir ventana»**.
+   La ventana de la cuenta atrás además **empieza a correr** al abrirse,
+   igual que la fuente de navegador al hacerse visible.
 3. Ajusta colores (`#RRGGBB`), tamaños, opacidad, radios e interruptores.
-   Todo se guarda solo en `%APPDATA%\twitch-roldy-local\settings.json`.
+   Todo se guarda solo en `%APPDATA%\twitch-roldy-local\settings.json`;
+   los badges y emotes del chat se descargan una sola vez a
+   `%APPDATA%\twitch-roldy-local\cache\`.
 4. En la cuenta atrás, **Reiniciar** vuelve a empezar desde los minutos
    configurados; cambiar los minutos en marcha también reinicia.
 
@@ -55,8 +63,9 @@ Cada widget es una ventana con título único. En OBS:
 
 1. Añade una fuente **Captura de ventana**.
 2. Método **Windows 10 (1903 y posteriores)** (WGC).
-3. Ventana: **«Roldy · Counter»** o **«Roldy · Cuenta atrás»**, marcando
-   **Client Area** (recorta la barra de título: solo sale la pastilla).
+3. Ventana: **«Roldy · Counter»**, **«Roldy · Cuenta atrás»** o
+   **«Roldy · Chat»**, marcando **Client Area** (recorta la barra de
+   título: solo sale la pastilla).
 4. No hace falta filtro Chroma Key: el fondo es transparente de verdad.
 5. Recorta la fuente si quieres encuadrar solo la pastilla.
 
@@ -70,6 +79,11 @@ Cada widget es una ventana con título único. En OBS:
   ahora.
 - **Desenfoque y sombra** del fondo (Counter y Cuenta atrás): sin
   equivalente directo en GPUI; se guardan y se ignoran al dibujar.
+- **Chat: animación de entrada, sombra de texto (`stroke`) y máscara de
+  desvanecido superior**: tampoco tienen equivalente directo en GPUI por
+  ahora; los ajustes se guardan igual y los mensajes aparecen sin animar.
+- **Chat: palabras larguísimas** (URLs sin espacios) pueden desbordar la
+  tarjeta en vez de partirse como en la web.
 - **Fuentes**: la web carga Inter, Fira Code, Press Start 2P, etc. En local
   se piden por nombre al sistema (Arial, Consolas, Cascadia Code…); si no
   están instaladas, DirectWrite usa un fallback. Los identificadores del
@@ -81,7 +95,7 @@ Cada widget es una ventana con título único. En OBS:
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | 1 | Esqueleto (settings atómico, ventanas overlay, OBS/WGC) + Cuenta atrás + Counter | **Hecha** |
-| 2 | Chat: hilo dueño WebSocket a `irc-ws.chat.twitch.tv`, parser IRC puro con tests, badges/emotes con caché local | Pendiente |
+| 2 | Chat: hilo dueño WebSocket a `irc-ws.chat.twitch.tv`, parser IRC puro con tests, badges/emotes con caché local | Implementada (pendiente CI + prueba en OBS) |
 | 3 | Pets: sprites animados de PokeAPI con caché, comandos de reserva compartiendo el WebSocket del chat | Pendiente |
 
 ## Estructura
@@ -89,14 +103,15 @@ Cada widget es una ventana con título único. En OBS:
 ```text
 src/
 ├── main.rs          arranque: abre la ventana de ajustes
-├── app.rs           AppState + bomba de eventos del Counter + ticker
+├── app.rs           AppState + bombas de eventos (Counter y Chat) + ticker
 ├── window.rs        ventana de ajustes y overlay por widget (título único)
-├── win32.rs         shim aislado: icono, prepare_capture para OBS/WGC
+├── win32.rs         shim aislado: icono, prepare_capture para OBS/WGC, hora local
 ├── shared/ui.rs     tokens y controles propios (compartido con pngtuber-lite)
 └── features/
     ├── settings/    esquema v1 (los 4 módulos) y ventana de ajustes
     ├── countdown/   reloj puro (formato, deadline) + vista overlay
-    └── counter/     URL/parseo puros + hilo dueño decapi.me + vista overlay
+    ├── counter/     URL/parseo puros + hilo dueño decapi.me + vista overlay
+    └── chat/        parser IRC/badges puros + hilo dueño WebSocket + hilo de imágenes con caché + vista overlay
 ```
 
 ## Documentación

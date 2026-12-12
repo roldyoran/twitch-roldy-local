@@ -1,7 +1,7 @@
 # Twitch Roldy Local — plan ODD
 
 - **Resultado:** overlays de Twitch para OBS (chat, contador, mascotas y cuenta atrás) sin navegador: un solo proceso Rust + GPUI, una ventana transparente por widget, una sola conexión de red compartida y caché local de imágenes.
-- **Estado:** fase 1 en `checking` aprobado por el usuario («funcionó, todo bien») — CI en verde (fmt, clippy, 11 tests, release). Pendiente: anotar la medición de RAM en OBS (`docs/benchmarks.md`).
+- **Estado:** fase 1 en `checking` aprobado por el usuario («funcionó, todo bien») — CI en verde (fmt, clippy, 11 tests, release). Fase 2 (chat) implementada: falta CI en verde, prueba humana en OBS y la medición de RAM (`docs/benchmarks.md`, pendiente desde la fase 1).
 - **Fecha:** 2026-12-12 · **Proyecto:** `twitch-roldy-local` (réplica local de `twitch-roldy-ext.vercel.app`)
 - **Convenciones:** las de `pngtuber-lite` — no se compila en local; verificación solo por GitHub Actions.
 
@@ -46,6 +46,8 @@ Cada fuente de navegador de OBS es un Chromium completo (~110 MB por widget). Co
 6. **Los comandos de chat ya quedan expuestos** como eventos al estado global: Pets (fase 3) los consumirá del mismo hilo sin segunda conexión.
 7. Evidencia: tests del parser en verde en CI + prueba humana con chat real y medición de RAM (ver `docs/benchmarks.md`).
 
+**Implementación de la fase 2 (2026-12-12):** crate elegido `tungstenite 0.28` bloqueante con `rustls-tls-webpki-roots` (mismo rustls que `ureq`, sin tokio); timeout de lectura de 1 s sobre el `TcpStream` del TLS para aplicar cambios de canal sin esperar tráfico, con reintento de `WouldBlock` (la propia librería lo documenta como reintentable). Segundo hilo de imágenes con caché acotada (500 archivos / 32 MB por subcarpeta, expulsión por antigüedad) para que una descarga nunca retrase el PONG. Los rangos de emotes de Twitch vienen en unidades UTF-16: se mapean a bytes por carácter (un emoji antes de un emote no desplaza el corte; hay test). La hora `HH:MM` sale de `GetLocalTime` en el shim Win32 (sin crate nueva de fechas). Grupo Chat con los 25 ajustes de la web (segmentados, ciclos −/+ para fuente/animación, steppers, switches y hex) y botón «Guardar canal» en el grupo Counter (escrito y guardado explícito de la cuenta, con aviso). Animación de entrada, `stroke` y máscara de desvanecido: sin equivalente en GPUI por ahora; se guardan y está documentado en el README. Los `sanitize()` del chat se alinearon a los rangos exactos de `parseChatConfig` (el formato del esquema v1 no cambia).
+
 ### Fase 3 (pets) — plan
 
 1. **Lógica pura de selección** con tests: generaciones permitidas (1–8), excluir legendarios requiere lista de IDs (decidir fuente: lista mínima embebida o JSON cacheado de PokeAPI; la web lo resuelve en cliente), semilla/azar inyectable para tests.
@@ -75,7 +77,7 @@ Cuenta de Twitch con OAuth, enviar mensajes (solo lectura, como la web), alertas
 
 ## Riesgos abiertos
 
-- **Crate de WebSocket (fase 2):** elegir y justificar versión/fixtures antes de implementarla; verificar firma contra docs.rs porque este PC no compila.
+- **Crate de WebSocket (fase 2):** resuelto — `tungstenite 0.28` bloqueante + `rustls-tls-webpki-roots`; firmas contrastadas en el registry local (`connect`, `get_ref`, `Message`) porque este PC no compila.
 - **Layout de texto con imágenes inline (chat):** `flex_wrap` con segmentos cortos puede romper palabras largas de otra manera que la web; aceptar y documentar la diferencia si aparece.
 - **Gist de badges:** fuente externa sin versionado; si cambia el formato, el fallback semilla mantiene los 5 badges básicos.
 - **decapi.me:** si cae, el Counter conserva el último número y muestra el error (ya implementado en fase 1).

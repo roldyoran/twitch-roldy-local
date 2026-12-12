@@ -23,17 +23,19 @@ tests, release) y la prueba en OBS funciona.
 
 Pendiente menor: anotar la medición de RAM en `docs/benchmarks.md`.
 
-## Fase 2 — Chat ⏳ Pendiente
+## Fase 2 — Chat ⏳ Implementada (pendiente CI + prueba en OBS)
 
 Objetivo: ventana «Roldy · Chat» con el chat real de Twitch, sin navegador.
 
-- [ ] Parser IRC puro con tests: tags, `PRIVMSG`, emotes por rangos, badges, `CLEARCHAT`/`CLEARMSG`, `/me`
-- [ ] Hilo dueño WebSocket a `wss://irc-ws.chat.twitch.tv:443` (anónimo, una sola conexión compartida)
-- [ ] Badges: descarga del gist de la web + caché local en disco (con fallback semilla)
-- [ ] Emotes: descarga una sola vez por `emote_id` a caché local acotada
-- [ ] Vista del chat: filas con badges, nombre coloreado, emotes inline, timestamps, `max_messages`
-- [ ] Comandos del chat expuestos como eventos (los usará la Fase 3)
+- [x] Parser IRC puro con tests: tags, `PRIVMSG`, emotes por rangos (UTF-16→bytes), badges, `CLEARCHAT`/`CLEARMSG`, `/me`
+- [x] Hilo dueño WebSocket a `wss://irc-ws.chat.twitch.tv:443` (anónimo, una sola conexión compartida; `tungstenite` bloqueante + rustls, sin tokio)
+- [x] Badges: descarga del gist de la web + caché local en disco (con fallback semilla)
+- [x] Emotes: descarga una sola vez por `emote_id` a caché local acotada (hilo de imágenes separado: nunca bloquea el PONG)
+- [x] Vista del chat: filas con badges, nombre coloreado, emotes inline, timestamps, `max_messages`
+- [x] Comandos del chat expuestos como eventos (los usará la Fase 3)
+- [x] Botón «Guardar canal» en el grupo Counter: escribe la cuenta de Twitch, la valida y la persiste con aviso (además del auto-guardado al escribir)
 - [ ] Prueba humana en OBS con chat real + medición de RAM
+- [ ] Animación de entrada y sombra de texto: sin equivalente en GPUI por ahora (se guardan; documentado en el README)
 
 ## Fase 3 — Pets ⏳ Pendiente
 

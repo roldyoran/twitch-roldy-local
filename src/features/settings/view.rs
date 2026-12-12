@@ -11,9 +11,16 @@ use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::*;
 
 use crate::app::AppState;
+use crate::features::chat::box_view as chat_box;
+use crate::features::chat::{
+    ANIMATION_CHOICES, ChatStatus, FONT_CHOICES, THEME_CHOICES, TIMESTAMP_POSITION_CHOICES,
+    USERNAME_MODE_CHOICES, choice_label, cycle_choice, mock_messages,
+};
 use crate::features::countdown::box_view as countdown_box;
 use crate::features::counter::box_view as counter_box;
-use crate::features::settings::{Settings, hex_string, is_valid_channel, parse_hex_color};
+use crate::features::settings::{
+    Settings, hex_string, is_valid_channel, normalize_channel, parse_hex_color,
+};
 use crate::shared::ui;
 use crate::window;
 
@@ -62,6 +69,12 @@ pub struct SettingsView {
     ct_outline_input: Entity<InputState>,
     ct_bg_input: Entity<InputState>,
     ct_icon_input: Entity<InputState>,
+    ch_text_input: Entity<InputState>,
+    ch_bg_input: Entity<InputState>,
+    ch_custom_user_input: Entity<InputState>,
+    /// Confirmación o error del botón «Guardar canal» (estado de UI).
+    channel_feedback: Option<String>,
+    channel_feedback_error: bool,
     #[allow(dead_code)]
     observed: Subscription,
     #[allow(dead_code)]
@@ -89,6 +102,14 @@ impl SettingsView {
         );
         let ct_bg_input = text_input(window, cx, settings.counter.bg_color.clone(), "#RRGGBB");
         let ct_icon_input = text_input(window, cx, settings.counter.icon_color.clone(), "#RRGGBB");
+        let ch_text_input = text_input(window, cx, settings.chat.text_color.clone(), "#RRGGBB");
+        let ch_bg_input = text_input(window, cx, settings.chat.bg_color.clone(), "#RRGGBB");
+        let ch_custom_user_input = text_input(
+            window,
+            cx,
+            settings.chat.custom_username_color.clone(),
+            "#RRGGBB",
+        );
 
         // Cada campo aplica al escribir cuando el valor ya es válido (el
         // canal y los colores hexadecimales solo entran si parsean).
@@ -96,6 +117,7 @@ impl SettingsView {
         subs.push(
             cx.subscribe(&channel_input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
+                    this.channel_feedback = None;
                     let text = this.channel_input.read(cx).value().to_string();
                     if is_valid_channel(&text) {
                         this.update_state(cx, move |state| state.set_channel(&text));
@@ -185,6 +207,41 @@ impl SettingsView {
                 }
             }),
         );
+        subs.push(
+            cx.subscribe(&ch_text_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = this.ch_text_input.read(cx).value().to_string();
+                    if let Some(rgb) = parse_hex_color(&text) {
+                        let color = hex_string(rgb);
+                        this.update_state(cx, move |state| state.set_chat_text_color(&color));
+                    }
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&ch_bg_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = this.ch_bg_input.read(cx).value().to_string();
+                    if let Some(rgb) = parse_hex_color(&text) {
+                        let color = hex_string(rgb);
+                        this.update_state(cx, move |state| state.set_chat_bg_color(&color));
+                    }
+                }
+            }),
+        );
+        subs.push(
+            cx.subscribe(&ch_custom_user_input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = this.ch_custom_user_input.read(cx).value().to_string();
+                    if let Some(rgb) = parse_hex_color(&text) {
+                        let color = hex_string(rgb);
+                        this.update_state(cx, move |state| {
+                            state.set_chat_custom_username_color(&color)
+                        });
+                    }
+                }
+            }),
+        );
 
         Self {
             state,
@@ -200,6 +257,11 @@ impl SettingsView {
             ct_outline_input,
             ct_bg_input,
             ct_icon_input,
+            ch_text_input,
+            ch_bg_input,
+            ch_custom_user_input,
+            channel_feedback: None,
+            channel_feedback_error: false,
             observed,
             subs,
         }
@@ -245,6 +307,38 @@ impl SettingsView {
 
     fn refresh_counter(&self, cx: &mut Context<Self>) {
         self.update_state(cx, |state| state.apply_counter());
+    }
+
+    /// Botón «Guardar canal»: normaliza lo escrito (acepta `#`/`@` delante,
+    /// pasa a minúsculas), lo persiste y avisa. Si no es válido, el aviso
+    /// dice tu canal no se guardó. (Al escribir, un canal ya válido se
+    /// sigue aplicando solo, como hasta ahora.)
+    fn save_channel(&mut self, cx: &mut Context<Self>) {
+        let text = self.channel_input.read(cx).value().to_string();
+        match normalize_channel(&text) {
+            Some(channel) => {
+                self.update_state(cx, move |state| state.set_channel(&channel));
+                self.channel_feedback = Some(format!("Canal guardado: #{channel}"));
+                self.channel_feedback_error = false;
+            }
+            None => {
+                self.channel_feedback = Some(
+                    "Canal no válido: usa de 1 a 25 letras, números o guion bajo.".to_string(),
+                );
+                self.channel_feedback_error = true;
+            }
+        }
+        cx.notify();
+    }
+
+    fn toggle_chat_window(&self, cx: &mut Context<Self>) {
+        let open = self.state.read(cx).chat_window.is_some();
+        if open {
+            window::close_chat(&self.state, cx);
+        } else {
+            let _ = window::open_chat(self.state.clone(), cx);
+        }
+        self.update_state(cx, |_| {});
     }
 
     // ── Vivo: panel izquierdo ────────────────────────────────────────────
@@ -471,11 +565,37 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap_2()
-            .child(ui::settings_sub_label("icons/users.svg", "Canal de Twitch"))
+            .child(ui::settings_sub_label("icons/users.svg", "Cuenta de Twitch"))
             .child(Input::new(&self.channel_input))
             .child(ui::settings_hint(
-                "Sin @, solo letras, números y guion bajo. Este mismo canal usarán el chat y las mascotas.",
+                "Sin @ alcanza: acepta # o @ delante. Este mismo canal usarán el Counter, el chat y las mascotas (una sola conexión).",
             ))
+            .child(
+                ui::settings_button(
+                    "ct-save-channel",
+                    Some("icons/check.svg"),
+                    "Guardar canal",
+                )
+                .w_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.save_channel(cx);
+                    }),
+                ),
+            )
+            .child(
+                self.channel_feedback.as_ref().map_or_else(
+                    || div(),
+                    |feedback| {
+                        div().text_xs().text_color(if self.channel_feedback_error {
+                            ui::danger()
+                        } else {
+                            ui::success()
+                        }).child(feedback.clone())
+                    },
+                ),
+            )
             .child(
                 div()
                     .flex()
@@ -807,33 +927,337 @@ impl SettingsView {
     // ── Chat y Pets (fases siguientes) ────────────────────────────────────
 
     fn chat_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
+        let (status, win_open) = {
+            let state = self.state.read(cx);
+            (state.chat_status.clone(), state.chat_window.is_some())
+        };
+        let (summary, dot) = match &status {
+            ChatStatus::Connected => (
+                format!("#{} · en vivo", settings.channel),
+                Some(ui::success()),
+            ),
+            ChatStatus::Connecting => ("Conectando al chat…".to_string(), Some(ui::warning())),
+            ChatStatus::Disconnected(_) => (
+                format!("#{} · sin conexión", settings.channel),
+                Some(ui::danger()),
+            ),
+        };
+
         let mut group = ui::settings_group().child(self.group_header(
             cx,
             GROUP_CHAT,
             "group-chat",
             "icons/message.svg",
             "Chat",
-            "Fase 2 · esquema listo".to_string(),
-            Some(ui::warning()),
+            summary,
+            dot,
         ));
+
         if self.groups[GROUP_CHAT] {
-            let ch = &settings.chat;
             group = group.child(
-                ui::settings_group_body()
-                    .child(ui::settings_hint(
-                        "Fase 2: un solo WebSocket de Twitch compartido con las mascotas, badges y emotes con caché local en disco.",
-                    ))
-                    .child(ui::settings_hint(format!(
-                        "Guardado hoy: canal #{}, {} px, hasta {} mensajes, emotes {} · badges {}.",
-                        settings.channel,
-                        ch.font_size,
-                        ch.max_messages,
-                        if ch.show_emotes { "visibles" } else { "ocultos" },
-                        if ch.show_badges { "visibles" } else { "ocultos" },
-                    ))),
+                ui::settings_group_body().child(self.chat_body(settings, &status, win_open, cx)),
             );
         }
         group
+    }
+
+    fn chat_body(
+        &self,
+        settings: &Settings,
+        status: &ChatStatus,
+        win_open: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let ch = &settings.chat;
+        let (status_text, status_color) = match status {
+            ChatStatus::Connected => (
+                format!("Conectado al chat de #{}", settings.channel),
+                ui::success(),
+            ),
+            ChatStatus::Connecting => ("Conectando al chat…".to_string(), ui::warning()),
+            ChatStatus::Disconnected(message) => (message.clone(), ui::danger()),
+        };
+
+        let font = ch.font_size;
+        let width = ch.width;
+        let radius = ch.border_radius;
+        let max_messages = ch.max_messages;
+        let timeout = ch.message_timeout;
+        let emote_scale = ch.emote_scale;
+        let anim_duration = ch.animation_duration;
+        let opacity = ch.bg_opacity;
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_shrink_0().w(px(5.)).h(px(5.)).rounded_full().bg(status_color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .text_color(status_color)
+                            .child(status_text),
+                    ),
+            )
+            .child(
+                ui::settings_button(
+                    "ch-window-toggle",
+                    Some("icons/eye.svg"),
+                    if win_open { "Cerrar ventana del Chat" } else { "Abrir ventana del Chat" },
+                )
+                .w_full()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                        this.toggle_chat_window(cx);
+                    }),
+                ),
+            )
+            .child(ui::settings_hint(format!(
+                "Cuenta de Twitch: #{} (se escribe y se guarda en el grupo Counter, un solo canal para todos).",
+                settings.channel
+            )))
+            .child(Self::choice_row(
+                "icons/photo.svg",
+                "Tema",
+                &[
+                    ("ch-theme-dark", "dark", "Oscuro"),
+                    ("ch-theme-light", "light", "Claro"),
+                    ("ch-theme-purple", "purple", "Morado"),
+                    ("ch-theme-transp", "transparent", "Transp."),
+                ],
+                &ch.theme,
+                cx,
+                AppState::set_chat_theme,
+            ))
+            .child(Self::cycle_row(
+                "icons/message.svg",
+                "Fuente",
+                choice_label(FONT_CHOICES, &ch.font_family).to_string(),
+                "ch-font-prev",
+                "ch-font-next",
+                cycle_choice(FONT_CHOICES, &ch.font_family, -1).to_string(),
+                cycle_choice(FONT_CHOICES, &ch.font_family, 1).to_string(),
+                cx,
+                AppState::set_chat_font_family,
+            ))
+            .child(Self::stepper_u32_block(
+                "icons/message.svg",
+                "Tamaño de fuente",
+                "ch-fontsize-down",
+                "ch-fontsize-up",
+                format!("{font} px"),
+                font.saturating_sub(1).max(12),
+                (font + 1).min(32),
+                cx,
+                |state, value| state.set_chat_font_size(value),
+            ))
+            .child(Self::stepper_u32_block(
+                "icons/diamond.svg",
+                "Ancho del chat (OBS)",
+                "ch-width-down",
+                "ch-width-up",
+                format!("{width} px"),
+                width.saturating_sub(10).max(280),
+                (width + 10).min(800),
+                cx,
+                |state, value| state.set_chat_width(value),
+            ))
+            .child(Self::hex_row("icons/color-picker.svg", "Color del texto", &self.ch_text_input))
+            .child(Self::choice_row(
+                "icons/users.svg",
+                "Color de usuario",
+                &[
+                    ("ch-user-twitch", "twitch", "Twitch"),
+                    ("ch-user-custom", "custom", "Personalizado"),
+                    ("ch-user-white", "white", "Blanco"),
+                ],
+                &ch.username_color_mode,
+                cx,
+                AppState::set_chat_username_color_mode,
+            ))
+            .child(Self::hex_row(
+                "icons/color-picker.svg",
+                "Color personalizado de usuario",
+                &self.ch_custom_user_input,
+            ))
+            .child(Self::switch_row(
+                "ch-show-bg",
+                "icons/photo.svg",
+                "Fondo de la tarjeta",
+                ch.show_background,
+                cx,
+                |state, next| state.set_chat_show_background(next),
+            ))
+            .child(Self::hex_row("icons/color-picker.svg", "Color del fondo (tema Oscuro)", &self.ch_bg_input))
+            .child(Self::stepper_factor_block(
+                "icons/eye.svg",
+                "Opacidad del fondo",
+                "ch-opacity-down",
+                "ch-opacity-up",
+                format!("{}%", (opacity * 100.0).round() as u32),
+                (opacity - 0.05).clamp(0.0, 1.0),
+                (opacity + 0.05).clamp(0.0, 1.0),
+                cx,
+                |state, value| state.set_chat_bg_opacity(value),
+            ))
+            .child(Self::stepper_u32_block(
+                "icons/diamond.svg",
+                "Radio de la tarjeta",
+                "ch-radius-down",
+                "ch-radius-up",
+                format!("{radius} px"),
+                radius.saturating_sub(2),
+                (radius + 2).min(24),
+                cx,
+                |state, value| state.set_chat_border_radius(value),
+            ))
+            .child(Self::switch_row(
+                "ch-show-border",
+                "icons/diamond.svg",
+                "Borde de la tarjeta",
+                ch.show_border,
+                cx,
+                |state, next| state.set_chat_show_border(next),
+            ))
+            .child(Self::switch_row(
+                "ch-show-badges",
+                "icons/check.svg",
+                "Insignias (badges)",
+                ch.show_badges,
+                cx,
+                |state, next| state.set_chat_show_badges(next),
+            ))
+            .child(Self::switch_row(
+                "ch-show-emotes",
+                "icons/photo.svg",
+                "Mostrar emotes",
+                ch.show_emotes,
+                cx,
+                |state, next| state.set_chat_show_emotes(next),
+            ))
+            .child(Self::stepper_factor_block(
+                "icons/photo.svg",
+                "Tamaño de emotes",
+                "ch-emote-down",
+                "ch-emote-up",
+                format!("{emote_scale:.2}×"),
+                (emote_scale - 0.05).clamp(0.75, 2.0),
+                (emote_scale + 0.05).clamp(0.75, 2.0),
+                cx,
+                |state, value| state.set_chat_emote_scale(value),
+            ))
+            .child(Self::switch_row(
+                "ch-show-timestamps",
+                "icons/clock.svg",
+                "Mostrar hora",
+                ch.show_timestamps,
+                cx,
+                |state, next| state.set_chat_show_timestamps(next),
+            ))
+            .child(Self::choice_row(
+                "icons/clock.svg",
+                "Posición de la hora",
+                &[
+                    ("ch-ts-inline", "inline", "Junto al nombre"),
+                    ("ch-ts-right", "right", "A la derecha"),
+                    ("ch-ts-below", "below", "Debajo"),
+                ],
+                &ch.timestamp_position,
+                cx,
+                AppState::set_chat_timestamp_position,
+            ))
+            .child(Self::switch_row(
+                "ch-show-system",
+                "icons/message.svg",
+                "Mensajes del sistema",
+                ch.show_system_messages,
+                cx,
+                |state, next| state.set_chat_show_system_messages(next),
+            ))
+            .child(Self::switch_row(
+                "ch-compact",
+                "icons/diamond.svg",
+                "Modo compacto",
+                ch.compact,
+                cx,
+                |state, next| state.set_chat_compact(next),
+            ))
+            .child(Self::switch_row(
+                "ch-stroke",
+                "icons/message.svg",
+                "Sombra en el texto",
+                ch.stroke,
+                cx,
+                |state, next| state.set_chat_stroke(next),
+            ))
+            .child(Self::switch_row(
+                "ch-lite",
+                "icons/eye-off.svg",
+                "Modo lite para OBS",
+                ch.lite,
+                cx,
+                |state, next| state.set_chat_lite(next),
+            ))
+            .child(ui::settings_hint(
+                "El modo lite apaga la animación y la sombra, activa el modo compacto y deja un máximo de 16 mensajes, como en la web.",
+            ))
+            .child(Self::stepper_u32_block(
+                "icons/message.svg",
+                "Máximo de mensajes",
+                "ch-max-down",
+                "ch-max-up",
+                format!("{max_messages}"),
+                max_messages.saturating_sub(5).max(10),
+                (max_messages + 5).min(200),
+                cx,
+                |state, value| state.set_chat_max_messages(value),
+            ))
+            .child(Self::stepper_u32_block(
+                "icons/clock.svg",
+                "Ocultar tras unos segundos",
+                "ch-timeout-down",
+                "ch-timeout-up",
+                if timeout == 0 { "Fijo".to_string() } else { format!("{timeout} s") },
+                timeout.saturating_sub(10),
+                (timeout + 10).min(300),
+                cx,
+                |state, value| state.set_chat_message_timeout(value),
+            ))
+            .child(Self::cycle_row(
+                "icons/wave-sine.svg",
+                "Animación de entrada",
+                choice_label(ANIMATION_CHOICES, &ch.animation).to_string(),
+                "ch-anim-prev",
+                "ch-anim-next",
+                cycle_choice(ANIMATION_CHOICES, &ch.animation, -1).to_string(),
+                cycle_choice(ANIMATION_CHOICES, &ch.animation, 1).to_string(),
+                cx,
+                AppState::set_chat_animation,
+            ))
+            .child(Self::stepper_factor_block(
+                "icons/clock.svg",
+                "Duración de la animación",
+                "ch-animdur-down",
+                "ch-animdur-up",
+                format!("{anim_duration:.2} s"),
+                (anim_duration - 0.05).clamp(0.1, 2.0),
+                (anim_duration + 0.05).clamp(0.1, 2.0),
+                cx,
+                |state, value| state.set_chat_animation_duration(value),
+            ))
+            .child(ui::settings_hint(
+                "La animación de entrada y la sombra de texto de la web no tienen equivalente en GPUI todavía: los ajustes se guardan igual, por paridad.",
+            ))
     }
 
     fn pets_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
@@ -917,6 +1341,82 @@ impl SettingsView {
     }
 
     // ── Piezas de fila ───────────────────────────────────────────────────
+
+    /// Fila de opciones excluyentes (segmentado): tema, modo de color y
+    /// posición de la hora del chat. `options` es `(id, valor, rótulo)`.
+    fn choice_row(
+        icon: &'static str,
+        label: &'static str,
+        options: &[(&'static str, &'static str, &'static str)],
+        current: &str,
+        cx: &mut Context<Self>,
+        apply: fn(&mut AppState, &str),
+    ) -> Div {
+        let mut segmented = ui::settings_segmented();
+        for (id, value, text) in options {
+            let value = *value;
+            let selected = value == current;
+            segmented = segmented.child(ui::settings_segment(*id, *text, selected).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                    this.update_state(cx, move |state| apply(state, value));
+                }),
+            ));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(ui::settings_sub_label(icon, label))
+            .child(segmented)
+    }
+
+    /// Fila −/+ para listas cíclicas (fuente y animación del chat): los
+    /// valores ya vienen calculados desde `cycle_choice` del feature.
+    #[allow(clippy::too_many_arguments)]
+    fn cycle_row(
+        icon: &'static str,
+        label: &'static str,
+        badge: String,
+        down_id: &'static str,
+        up_id: &'static str,
+        down_value: String,
+        up_value: String,
+        cx: &mut Context<Self>,
+        apply: fn(&mut AppState, &str),
+    ) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(ui::settings_sub_label(icon, label))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        ui::settings_icon_button(down_id, "icons/minus.svg").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                let value = down_value.clone();
+                                this.update_state(cx, move |state| apply(state, &value));
+                            }),
+                        ),
+                    )
+                    .child(ui::settings_value_badge(badge))
+                    .child(
+                        ui::settings_icon_button(up_id, "icons/plus.svg").on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _: &MouseDownEvent, _, cx| {
+                                let value = up_value.clone();
+                                this.update_state(cx, move |state| apply(state, &value));
+                            }),
+                        ),
+                    ),
+            )
+    }
 
     /// Fila interruptor: rótulo a la izquierda, switch a la derecha. El
     /// `apply` recibe el valor nuevo ya negado.
@@ -1047,6 +1547,55 @@ impl SettingsView {
 
     fn preview(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let state = self.state.read(cx);
+
+        // Con el grupo Chat abierto, el escenario es todo del chat (la caja
+        // es alta y no cabe junto a las otras dos previews): mensajes
+        // reales si ya llegaron; si no, los 8 ejemplos de la web.
+        if self.groups[GROUP_CHAT] {
+            let lines = if state.chat_lines.is_empty() {
+                mock_messages()
+            } else {
+                state.chat_lines.clone()
+            };
+            return div()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_end()
+                .gap(px(8.))
+                .p(px(24.))
+                .bg(ui::stage_dark())
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(ui::settings_faint())
+                        .child(if state.chat_lines.is_empty() {
+                            "CHAT · EJEMPLOS (SIN TRÁFICO TODAVÍA)"
+                        } else {
+                            "CHAT · ASÍ SE VE EN OBS"
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .justify_end()
+                        .child(chat_box(
+                            &settings.chat,
+                            &lines,
+                            &state.emote_images,
+                            &state.badge_images,
+                        )),
+                );
+        }
+
         let cd_secs = state.countdown_display_secs();
         let cd_finished = state.countdown_finished;
         let viewers = state.viewers;
@@ -1168,7 +1717,7 @@ impl SettingsView {
                             .child(Self::help_step(
                                 "1",
                                 "Abrí la ventana del widget",
-                                "En Counter o en Cuenta atrás, tocá «Abrir ventana». La de la cuenta además empieza a correr.",
+                                "En Counter, Cuenta atrás o Chat, tocá «Abrir ventana». La de la cuenta además empieza a correr.",
                             ))
                             .child(Self::help_step(
                                 "2",
@@ -1178,7 +1727,7 @@ impl SettingsView {
                             .child(Self::help_step(
                                 "3",
                                 "Elegí su ventana",
-                                "Seleccioná «Roldy · Counter» o «Roldy · Cuenta atrás» y marcá el área de cliente: no salen los bordes.",
+                                "Seleccioná «Roldy · Counter», «Roldy · Cuenta atrás» o «Roldy · Chat» y marcá el área de cliente: no salen los bordes.",
                             ))
                             .child(Self::help_step(
                                 "4",

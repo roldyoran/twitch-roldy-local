@@ -7,11 +7,16 @@
 //! bomba de audio de pngtuber-lite. La cuenta atrás se actualiza con un
 //! ticker de fondo que solo notifica cuando cambia el segundo mostrado.
 
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_channel::Receiver;
 use gpui_kit::*;
 
+use crate::features::chat::{
+    ChatEvent, ChatLine, ChatService, ChatStatus, decode_png, effective_max_messages,
+};
 use crate::features::countdown::CountdownTimer;
 use crate::features::counter::{CounterEvent, CounterPollConfig, CounterService};
 use crate::features::settings::{Paths, Settings, hex_string, normalize_channel, parse_hex_color};
@@ -42,6 +47,15 @@ pub struct AppState {
     pub settings: Settings,
     pub paths: Paths,
     counter: CounterService,
+    chat_service: ChatService,
+    /// Líneas visibles del chat, de la más antigua a la más reciente (el
+    /// recorte a `max_messages` ocurre al publicar, no al dibujar).
+    pub chat_lines: Vec<ChatLine>,
+    pub chat_status: ChatStatus,
+    pub chat_window: Option<AnyWindowHandle>,
+    /// PNG ya descargados por el hilo de imágenes, decodificados una vez.
+    pub emote_images: HashMap<String, Arc<gpui_kit::Image>>,
+    pub badge_images: HashMap<String, Arc<gpui_kit::Image>>,
     /// Último número de espectadores conocido; `None` hasta la primera
     /// respuesta de decapi.me.
     pub viewers: Option<u64>,
@@ -58,6 +72,8 @@ pub struct AppState {
     #[allow(dead_code)]
     pump: Task<()>,
     #[allow(dead_code)]
+    chat_pump: Task<()>,
+    #[allow(dead_code)]
     ticker: Task<()>,
 }
 
@@ -69,6 +85,14 @@ impl AppState {
         let counter = CounterService::start(events_tx);
         let pump = cx.spawn(async move |this, cx| {
             drain_counter(events_rx, this, cx).await;
+        });
+        // Canal del chat más hondo que el del Counter: en un chat activo
+        // entran decenas de mensajes por segundo y el lote se aplica con
+        // una sola notificación.
+        let (chat_tx, chat_rx) = async_channel::bounded(256);
+        let chat_service = ChatService::start(chat_tx, paths.cache.clone());
+        let chat_pump = cx.spawn(async move |this, cx| {
+            drain_chat(chat_rx, this, cx).await;
         });
         let ticker = cx.spawn(async move |this, cx| {
             loop {
@@ -85,7 +109,11 @@ impl AppState {
                 cx.background_executor().timer(wait).await;
                 let alive = this
                     .update(cx, |state, cx| {
-                        if state.tick_countdown(now_ms()) {
+                        let now = now_ms();
+                        // El mismo ticker vence los mensajes del chat
+                        // cuando `message_timeout` está activo.
+                        let chat_changed = state.expire_chat(now);
+                        if state.tick_countdown(now) || chat_changed {
                             cx.notify();
                         }
                     })
@@ -100,6 +128,12 @@ impl AppState {
             settings,
             paths,
             counter,
+            chat_service,
+            chat_lines: Vec::new(),
+            chat_status: ChatStatus::Connecting,
+            chat_window: None,
+            emote_images: HashMap::new(),
+            badge_images: HashMap::new(),
             viewers: None,
             counter_error: None,
             countdown_timer: None,
@@ -110,9 +144,11 @@ impl AppState {
             main_window: None,
             storage_error: None,
             pump,
+            chat_pump,
             ticker,
         };
         state.apply_counter();
+        state.apply_chat();
         state
     }
 
@@ -132,6 +168,12 @@ impl AppState {
         });
     }
 
+    /// Aplica el canal vigente al hilo dueño del chat (única conexión,
+    /// compartida con Pets en la fase 3).
+    pub fn apply_chat(&self) {
+        self.chat_service.apply(self.settings.channel.clone());
+    }
+
     // ── Canal ─────────────────────────────────────────────────────────────
 
     pub fn set_channel(&mut self, text: &str) {
@@ -144,6 +186,11 @@ impl AppState {
         self.settings.channel = channel;
         self.persist();
         self.apply_counter();
+        // El chat cambia de canal igual que la vista en vivo de la web:
+        // se vacía y el hilo dueño reconecta al nuevo `#canal`.
+        self.chat_lines.clear();
+        self.chat_status = ChatStatus::Connecting;
+        self.apply_chat();
     }
 
     // ── Cuenta atrás ──────────────────────────────────────────────────────
@@ -431,6 +478,354 @@ impl AppState {
             }
         }
     }
+
+    // ── Chat ──────────────────────────────────────────────────────────────
+
+    /// Recorta al máximo vigente (con el tope del modo lite de la web).
+    fn trim_chat(&mut self) {
+        let max = effective_max_messages(&self.settings.chat);
+        if self.chat_lines.len() > max {
+            let excess = self.chat_lines.len() - max;
+            self.chat_lines.drain(..excess);
+        }
+    }
+
+    /// Añade un aviso de sistema si está permitido (los de error se ven
+    /// siempre; los informativos obedecen `show_system_messages`, como en
+    /// el overlay de la web).
+    fn push_system(&mut self, text: String, error: bool) -> bool {
+        if !error && !self.settings.chat.show_system_messages {
+            return false;
+        }
+        self.chat_lines.push(ChatLine::System {
+            received_ms: now_ms(),
+            text,
+            error,
+        });
+        self.trim_chat();
+        true
+    }
+
+    /// Vence las líneas con `message_timeout` (0 = fijas, como en la web).
+    /// Lo llama el ticker; `true` si algo salió de la lista.
+    pub fn expire_chat(&mut self, now: i64) -> bool {
+        let timeout = self.settings.chat.message_timeout;
+        if timeout == 0 {
+            return false;
+        }
+        let cutoff = now.saturating_sub(i64::from(timeout) * 1000);
+        let before = self.chat_lines.len();
+        self.chat_lines.retain(|line| match line {
+            ChatLine::Message(msg) => msg.received_ms > cutoff,
+            ChatLine::System { received_ms, .. } => *received_ms > cutoff,
+        });
+        self.chat_lines.len() != before
+    }
+
+    fn on_chat_event(&mut self, event: ChatEvent) -> bool {
+        match event {
+            ChatEvent::Message(msg) => {
+                self.chat_lines.push(ChatLine::Message(msg));
+                self.trim_chat();
+                true
+            }
+            ChatEvent::System { text, error } => self.push_system(text, error),
+            ChatEvent::Ban { username, duration } => {
+                let target = username.to_lowercase();
+                let before = self.chat_lines.len();
+                self.chat_lines.retain(|line| match line {
+                    ChatLine::Message(msg) => msg.username.to_lowercase() != target,
+                    ChatLine::System { .. } => true,
+                });
+                let removed = self.chat_lines.len() != before;
+                let notice = match duration {
+                    Some(secs) if secs > 0 => {
+                        format!("{username} suspendido {secs} segundos. Mensajes eliminados.")
+                    }
+                    _ => format!("{username} baneado. Mensajes eliminados."),
+                };
+                let noticed = self.push_system(notice, false);
+                removed || noticed
+            }
+            ChatEvent::ClearAll => {
+                let removed = !self.chat_lines.is_empty();
+                self.chat_lines.clear();
+                let noticed = self.push_system("Chat limpiado por un moderador".to_string(), false);
+                removed || noticed
+            }
+            ChatEvent::ClearMsg { id } => {
+                let before = self.chat_lines.len();
+                self.chat_lines.retain(|line| match line {
+                    ChatLine::Message(msg) => msg.msg_id.as_deref() != Some(id.as_str()),
+                    ChatLine::System { .. } => true,
+                });
+                self.chat_lines.len() != before
+            }
+            ChatEvent::EmoteImage { id, bytes } => {
+                if self.emote_images.contains_key(&id) {
+                    return false;
+                }
+                match decode_png(bytes) {
+                    Some(image) => {
+                        self.emote_images.insert(id, image);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            ChatEvent::BadgeImage { key, bytes } => {
+                if self.badge_images.contains_key(&key) {
+                    return false;
+                }
+                match decode_png(bytes) {
+                    Some(image) => {
+                        self.badge_images.insert(key, image);
+                        true
+                    }
+                    None => false,
+                }
+            }
+            ChatEvent::Status(status) => {
+                let changed = self.chat_status != status;
+                self.chat_status = status;
+                changed
+            }
+        }
+    }
+
+    // ── Ajustes del chat ──────────────────────────────────────────────────
+
+    pub fn set_chat_font_size(&mut self, font_size: u32) {
+        let font_size = font_size.clamp(12, 32);
+        if font_size == self.settings.chat.font_size {
+            return;
+        }
+        self.settings.chat.font_size = font_size;
+        self.persist();
+    }
+
+    pub fn set_chat_width(&mut self, width: u32) {
+        let width = width.clamp(280, 800);
+        if width == self.settings.chat.width {
+            return;
+        }
+        self.settings.chat.width = width;
+        self.persist();
+    }
+
+    pub fn set_chat_border_radius(&mut self, radius: u32) {
+        let radius = radius.min(24);
+        if radius == self.settings.chat.border_radius {
+            return;
+        }
+        self.settings.chat.border_radius = radius;
+        self.persist();
+    }
+
+    pub fn set_chat_max_messages(&mut self, max_messages: u32) {
+        let max_messages = max_messages.clamp(10, 200);
+        if max_messages == self.settings.chat.max_messages {
+            return;
+        }
+        self.settings.chat.max_messages = max_messages;
+        self.persist();
+        self.trim_chat();
+    }
+
+    pub fn set_chat_message_timeout(&mut self, timeout: u32) {
+        let timeout = timeout.min(300);
+        if timeout == self.settings.chat.message_timeout {
+            return;
+        }
+        self.settings.chat.message_timeout = timeout;
+        self.persist();
+    }
+
+    pub fn set_chat_emote_scale(&mut self, scale: f32) {
+        let scale = if scale.is_finite() {
+            scale.clamp(0.75, 2.0)
+        } else {
+            0.85
+        };
+        if (scale - self.settings.chat.emote_scale).abs() < f32::EPSILON {
+            return;
+        }
+        self.settings.chat.emote_scale = scale;
+        self.persist();
+    }
+
+    pub fn set_chat_animation_duration(&mut self, duration: f32) {
+        let duration = if duration.is_finite() {
+            duration.clamp(0.1, 2.0)
+        } else {
+            0.35
+        };
+        if (duration - self.settings.chat.animation_duration).abs() < f32::EPSILON {
+            return;
+        }
+        self.settings.chat.animation_duration = duration;
+        self.persist();
+    }
+
+    pub fn set_chat_bg_opacity(&mut self, opacity: f32) {
+        let opacity = factor(opacity, 0.65);
+        if (opacity - self.settings.chat.bg_opacity).abs() < f32::EPSILON {
+            return;
+        }
+        self.settings.chat.bg_opacity = opacity;
+        self.persist();
+    }
+
+    pub fn set_chat_text_color(&mut self, text: &str) {
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.chat.text_color
+        {
+            self.settings.chat.text_color = color;
+            self.persist();
+        }
+    }
+
+    pub fn set_chat_bg_color(&mut self, text: &str) {
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.chat.bg_color
+        {
+            self.settings.chat.bg_color = color;
+            self.persist();
+        }
+    }
+
+    pub fn set_chat_custom_username_color(&mut self, text: &str) {
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.chat.custom_username_color
+        {
+            self.settings.chat.custom_username_color = color;
+            self.persist();
+        }
+    }
+
+    pub fn set_chat_theme(&mut self, theme: &str) {
+        if theme == self.settings.chat.theme {
+            return;
+        }
+        self.settings.chat.theme = theme.to_string();
+        self.persist();
+    }
+
+    pub fn set_chat_font_family(&mut self, font_family: &str) {
+        if font_family == self.settings.chat.font_family {
+            return;
+        }
+        self.settings.chat.font_family = font_family.to_string();
+        self.persist();
+    }
+
+    pub fn set_chat_username_color_mode(&mut self, mode: &str) {
+        if mode == self.settings.chat.username_color_mode {
+            return;
+        }
+        self.settings.chat.username_color_mode = mode.to_string();
+        self.persist();
+    }
+
+    pub fn set_chat_timestamp_position(&mut self, position: &str) {
+        if position == self.settings.chat.timestamp_position {
+            return;
+        }
+        self.settings.chat.timestamp_position = position.to_string();
+        self.persist();
+    }
+
+    /// Animación de entrada: se guarda por paridad con la web; GPUI todavía
+    /// no la replica (ver el README).
+    pub fn set_chat_animation(&mut self, animation: &str) {
+        if animation == self.settings.chat.animation {
+            return;
+        }
+        self.settings.chat.animation = animation.to_string();
+        self.persist();
+    }
+
+    pub fn set_chat_show_background(&mut self, show: bool) {
+        if show == self.settings.chat.show_background {
+            return;
+        }
+        self.settings.chat.show_background = show;
+        self.persist();
+    }
+
+    pub fn set_chat_show_border(&mut self, show: bool) {
+        if show == self.settings.chat.show_border {
+            return;
+        }
+        self.settings.chat.show_border = show;
+        self.persist();
+    }
+
+    pub fn set_chat_show_badges(&mut self, show: bool) {
+        if show == self.settings.chat.show_badges {
+            return;
+        }
+        self.settings.chat.show_badges = show;
+        self.persist();
+    }
+
+    pub fn set_chat_show_emotes(&mut self, show: bool) {
+        if show == self.settings.chat.show_emotes {
+            return;
+        }
+        self.settings.chat.show_emotes = show;
+        self.persist();
+    }
+
+    pub fn set_chat_show_timestamps(&mut self, show: bool) {
+        if show == self.settings.chat.show_timestamps {
+            return;
+        }
+        self.settings.chat.show_timestamps = show;
+        self.persist();
+    }
+
+    pub fn set_chat_show_system_messages(&mut self, show: bool) {
+        if show == self.settings.chat.show_system_messages {
+            return;
+        }
+        self.settings.chat.show_system_messages = show;
+        self.persist();
+    }
+
+    pub fn set_chat_compact(&mut self, compact: bool) {
+        if compact == self.settings.chat.compact {
+            return;
+        }
+        self.settings.chat.compact = compact;
+        self.persist();
+    }
+
+    /// Sombra de texto de la web: sin equivalente en GPUI (se guarda igual).
+    pub fn set_chat_stroke(&mut self, stroke: bool) {
+        if stroke == self.settings.chat.stroke {
+            return;
+        }
+        self.settings.chat.stroke = stroke;
+        self.persist();
+    }
+
+    /// Modo lite para OBS, como en la web: sin animación, sin sombra,
+    /// compacto y máximo de 16 mensajes.
+    pub fn set_chat_lite(&mut self, lite: bool) {
+        if lite == self.settings.chat.lite {
+            return;
+        }
+        self.settings.chat.lite = lite;
+        if lite {
+            self.settings.chat.animation = "none".to_string();
+            self.settings.chat.compact = true;
+            self.settings.chat.stroke = false;
+            self.settings.chat.max_messages = self.settings.chat.max_messages.min(16).max(10);
+        }
+        self.persist();
+        self.trim_chat();
+    }
 }
 
 /// Drena eventos del Counter hasta que se cierre el canal o muera el
@@ -447,6 +842,27 @@ async fn drain_counter(
                 let mut changed = state.on_counter_event(first);
                 while let Ok(event) = events.try_recv() {
                     changed |= state.on_counter_event(event);
+                }
+                if changed {
+                    cx.notify();
+                }
+            })
+            .is_ok();
+        if !alive {
+            break;
+        }
+    }
+}
+
+/// Drena eventos del chat con la misma lógica por lotes que el Counter:
+/// tras el primer `recv`, vacía con `try_recv` y notifica una sola vez.
+async fn drain_chat(events: Receiver<ChatEvent>, this: WeakEntity<AppState>, cx: &mut AsyncApp) {
+    while let Ok(first) = events.recv().await {
+        let alive = this
+            .update(cx, |state, cx| {
+                let mut changed = state.on_chat_event(first);
+                while let Ok(event) = events.try_recv() {
+                    changed |= state.on_chat_event(event);
                 }
                 if changed {
                     cx.notify();

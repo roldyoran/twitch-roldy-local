@@ -28,6 +28,11 @@ async-channel = "2.5"
 # usa gentle-shell-gpui en producción; nunca se llama desde la UI.
 ureq = "3"
 
+# WebSocket bloqueante del hilo dueño del chat (fase 2): `connect` sincrónico
+# sobre el mismo rustls que usa ureq (webpki-roots), sin tokio en la UI;
+# mismo patrón que el Counter. El dueño responde PING/PONG sin relojear.
+tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+
 anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]
@@ -39,6 +44,8 @@ windows = { version = "0.62", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Dwm",
     "Win32_System_LibraryLoader",
+    # Solo `GetLocalTime` para la hora (HH:MM) de los mensajes del chat.
+    "Win32_System_SystemInformation",
 ] }
 
 # HWND a partir de la ventana de GPUI para el shim Win32.

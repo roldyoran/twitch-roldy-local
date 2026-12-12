@@ -68,6 +68,7 @@ mod imp {
         DwmSetWindowAttribute,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::SystemInformation::GetLocalTime;
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, HWND_TOP,
@@ -508,6 +509,15 @@ mod imp {
         }
     }
 
+    /// Hora local como `(hora, minuto)` para las marcas del chat (fase 2).
+    /// Solo lectura: no retiene punteros ni toca el estado del sistema.
+    pub fn local_hhmm() -> Option<(u32, u32)> {
+        // SAFETY: `GetLocalTime` devuelve el `SYSTEMTIME` por valor y no
+        // recibe punteros; solo consulta el reloj local.
+        let time = unsafe { GetLocalTime() };
+        Some((u32::from(time.wHour), u32::from(time.wMinute)))
+    }
+
     /// Guarda la posición visible inicial para poder aparcar y volver.
     pub fn remember_origin(window: &Window) {
         PARKED.store(false, Ordering::Relaxed);
@@ -523,7 +533,7 @@ mod imp {
 
 #[cfg(windows)]
 pub use imp::{
-    begin_drag, begin_resize, drag_step, park, prepare_capture, raise, remember_origin,
+    begin_drag, begin_resize, drag_step, local_hhmm, park, prepare_capture, raise, remember_origin,
     resize_step, set_window_icon, show,
 };
 
@@ -577,3 +587,8 @@ pub fn raise(_window: &gpui_kit::Window) {}
 
 #[cfg(not(windows))]
 pub fn show(_window: &gpui_kit::Window) {}
+
+#[cfg(not(windows))]
+pub fn local_hhmm() -> Option<(u32, u32)> {
+    None
+}
