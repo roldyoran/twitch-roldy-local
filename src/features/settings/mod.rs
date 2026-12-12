@@ -320,6 +320,7 @@ impl Settings {
         sanitize_color(&mut ct.text_color, "#000000");
         sanitize_color(&mut ct.outline_color, "#ffffff");
         sanitize_color(&mut ct.bg_color, "#000000");
+        sanitize_color(&mut ct.icon_color, "#9C27B0");
         ct.bg_opacity = sanitize_factor(ct.bg_opacity, 0.75);
         ct.border_radius = ct.border_radius.min(48);
         ct.icon_size = ct.icon_size.clamp(24, 96);
