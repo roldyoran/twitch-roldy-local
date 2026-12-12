@@ -1162,6 +1162,8 @@ fn decode_webp_frames(bytes: &[u8]) -> Option<AnimatedEmote> {
 /// usa por dentro para PNG/JPEG/GIF/WebP estáticos (orientación EXIF
 /// incluida; los emotes de Twitch no la traen, pero cuesta lo mismo).
 fn static_frame(bytes: &[u8], format: ImageFormat) -> Option<Arc<gpui_kit::RenderImage>> {
+    use image::ImageDecoder as _;
+
     let format = match format {
         ImageFormat::Png => image::ImageFormat::Png,
         ImageFormat::Jpeg => image::ImageFormat::Jpeg,
