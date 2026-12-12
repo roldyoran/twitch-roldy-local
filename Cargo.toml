@@ -33,6 +33,12 @@ ureq = "3"
 # mismo patrón que el Counter. El dueño responde PING/PONG sin relojear.
 tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
 
+# Frames de GIF/WebP animados para los emotes del chat (fase 2): GPUI solo
+# anima imágenes con la ventana enfocada, y una overlay en OBS nunca lo
+# está, así que se decodifican los frames acá y se elige por reloj. Es la
+# misma crate que ya usa GPUI por dentro; solo gif/png/webp.
+image = { version = "0.25", default-features = false, features = ["gif", "png", "webp"] }
+
 anyhow = "1"
 
 [target.'cfg(windows)'.dependencies]

@@ -682,6 +682,9 @@ pub struct ChatMessage {
     pub msg_id: Option<String>,
     pub badges: Vec<BadgeRef>,
     pub emotes_tag: Option<String>,
+    /// Ids de emote que aparecen en el texto (de los rangos parseados):
+    /// permite saber si hay emotes animados visibles sin re-parsear tags.
+    pub emote_ids: Vec<String>,
     /// `true` si viene del broadcaster o un moderador (lo usará Pets).
     pub is_mod: bool,
     /// Marca `HH:MM` ya formateada al recibir (hora local en Windows).
@@ -762,6 +765,12 @@ pub fn mock_messages() -> Vec<ChatLine> {
                     version: (*version).to_string(),
                 })
                 .collect(),
+            emote_ids: emotes.map_or_else(Vec::new, |tag| {
+                parse_emote_replacements(tag)
+                    .into_iter()
+                    .map(|r| r.emote_id)
+                    .collect()
+            }),
             emotes_tag: emotes.map(str::to_string),
             msg_id: None,
             is_mod: false,
@@ -1020,6 +1029,129 @@ pub fn decode_image(bytes: Vec<u8>) -> Option<Arc<Image>> {
     Some(Arc::new(Image::from_bytes(format, bytes)))
 }
 
+/// Emote ya decodificado en frames listos para dibujar (fase 2, ajuste):
+/// la animación interna de GPUI solo avanza con la ventana enfocada por el
+/// sistema operativo, y una overlay capturada en OBS detrás del juego
+/// nunca lo está — el GIF quedaba congelado en el primer frame. Por eso
+/// los frames se decodifican acá y la vista elige por reloj
+/// (`frame_at`), con el ticker repintando a 50 ms cuando hay animados
+/// visibles. Sirve igual para los sprites de la fase 3.
+#[derive(Clone, Debug)]
+pub struct AnimatedEmote {
+    pub frames: Vec<Arc<Image>>,
+    /// Delay de cada frame en ms (0 = «sin delay»: se trata como 100 ms).
+    pub delays_ms: Vec<u32>,
+}
+
+impl AnimatedEmote {
+    /// Imagen de un solo frame (PNG o GIF/WebP estático).
+    pub fn single(image: Arc<Image>) -> Self {
+        Self {
+            frames: vec![image],
+            delays_ms: vec![0],
+        }
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+
+    /// Frame visible a `elapsed_ms` de entrar el mensaje (ciclo completo).
+    pub fn frame_at(&self, elapsed_ms: i64) -> Option<&Arc<Image>> {
+        let index = frame_index_at(&self.delays_ms, elapsed_ms);
+        self.frames.get(index).or_else(|| self.frames.first())
+    }
+}
+
+/// Índice de frame para un instante dentro del ciclo (puro, con tests).
+/// Un delay de 0 vale 100 ms, como hacen los navegadores con los GIF.
+pub fn frame_index_at(delays_ms: &[u32], elapsed_ms: i64) -> usize {
+    if delays_ms.len() <= 1 {
+        return 0;
+    }
+    let effective = |delay: &u32| if *delay == 0 { 100 } else { i64::from(*delay) };
+    let total: i64 = delays_ms.iter().map(&effective).sum();
+    if total <= 0 {
+        return 0;
+    }
+    let mut remaining = elapsed_ms.rem_euclid(total);
+    for (index, delay) in delays_ms.iter().enumerate() {
+        let span = effective(delay);
+        if remaining < span {
+            return index;
+        }
+        remaining -= span;
+    }
+    delays_ms.len() - 1
+}
+
+fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<AnimatedEmote> {
+    use image::AnimationDecoder as _;
+    use image::ImageEncoder as _;
+
+    let mut frames = Vec::new();
+    let mut delays_ms = Vec::new();
+    for frame in decoder.into_frames() {
+        let Ok(frame) = frame else {
+            continue;
+        };
+        let delay = frame.delay();
+        let buffer = frame.into_buffer();
+        let (width, height) = (buffer.width(), buffer.height());
+        let mut png_bytes = Vec::new();
+        {
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+            if encoder
+                .write_image(
+                    buffer.as_raw(),
+                    width,
+                    height,
+                    image::ExtendedColorType::Rgba8,
+                )
+                .is_err()
+            {
+                return None;
+            }
+        }
+        frames.push(Arc::new(Image::from_bytes(ImageFormat::Png, png_bytes)));
+        delays_ms.push(u32::try_from(Duration::from(delay).as_millis()).unwrap_or(u32::MAX));
+    }
+    if frames.len() > 1 {
+        Some(AnimatedEmote { frames, delays_ms })
+    } else {
+        None
+    }
+}
+
+fn decode_gif_frames(bytes: &[u8]) -> Option<AnimatedEmote> {
+    let decoder = image::codecs::gif::GifDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    collect_frames(decoder)
+}
+
+fn decode_webp_frames(bytes: &[u8]) -> Option<AnimatedEmote> {
+    let mut decoder = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    if !decoder.has_animation() {
+        return None;
+    }
+    let _ = decoder.set_background_color(image::Rgba([0, 0, 0, 0]));
+    collect_frames(decoder)
+}
+
+/// Decodifica un emote en frames: GIF/WebP animados se trocean (frame a
+/// PNG en memoria, una sola vez al bajar); el resto queda como imagen
+/// única. `None` si no es una imagen reconocible.
+pub fn decode_emote(bytes: Vec<u8>) -> Option<AnimatedEmote> {
+    let animated = match sniff_image_format(&bytes) {
+        Some(ImageFormat::Gif) => decode_gif_frames(&bytes),
+        Some(ImageFormat::Webp) => decode_webp_frames(&bytes),
+        _ => None,
+    };
+    if let Some(anim) = animated {
+        return Some(anim);
+    }
+    decode_image(bytes).map(AnimatedEmote::single)
+}
+
 // ── Hilo de imágenes ──────────────────────────────────────────────────────
 
 enum ImageRequest {
@@ -1173,8 +1305,10 @@ fn handle_line(
     };
 
     // Pedir las imágenes al hilo de imágenes (deduplica él).
+    let mut emote_ids = Vec::new();
     if let Some(tag) = &parsed.emotes_tag {
         for replacement in parse_emote_replacements(tag) {
+            emote_ids.push(replacement.emote_id.clone());
             let _ = image_tx.send(ImageRequest::Emote(replacement.emote_id));
         }
     }
@@ -1191,6 +1325,7 @@ fn handle_line(
         events,
         ChatEvent::Message(ChatMessage {
             badges: parsed.badges,
+            emote_ids,
             emotes_tag: parsed.emotes_tag,
             msg_id: parsed.msg_id,
             is_mod: parsed.is_mod,
@@ -1643,5 +1778,40 @@ mod tests {
         // Y decodifican sin rechazar (antes el GIF quedaba como texto).
         assert!(decode_image(gif.to_vec()).is_some());
         assert!(decode_image(b"basura".to_vec()).is_none());
+    }
+
+    #[test]
+    fn frame_segun_reloj_y_delay_cero() {
+        let delays = [100, 200, 300];
+        assert_eq!(frame_index_at(&delays, 0), 0);
+        assert_eq!(frame_index_at(&delays, 99), 0);
+        assert_eq!(frame_index_at(&delays, 100), 1);
+        assert_eq!(frame_index_at(&delays, 299), 1);
+        assert_eq!(frame_index_at(&delays, 300), 2);
+        assert_eq!(frame_index_at(&delays, 599), 2);
+        // El ciclo vuelve a empezar; tiempos negativos envuelven.
+        assert_eq!(frame_index_at(&delays, 600), 0);
+        assert_eq!(frame_index_at(&delays, -1), 2);
+        // Delay 0 = 100 ms, como en los navegadores.
+        assert_eq!(frame_index_at(&[0, 0], 150), 1);
+        assert_eq!(frame_index_at(&[50], 10_000), 0);
+        assert_eq!(frame_index_at(&[], 10_000), 0);
+    }
+
+    #[test]
+    fn gif_animado_se_decodifica_en_frames() {
+        // GIF89a 1×1 de 2 frames (negro 100 ms, blanco 200 ms), LZW mínimo.
+        let gif: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff\
+            \x21\xf9\x04\x01\x0a\x00\x00\x00\
+            ,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00\
+            \x21\xf9\x04\x01\x14\x00\x00\x00\
+            ,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02L\x01\x00\
+            ;";
+        let anim = decode_emote(gif.to_vec()).expect("gif animado válido");
+        assert!(anim.is_animated());
+        assert_eq!(anim.frames.len(), 2);
+        assert_eq!(anim.delays_ms, vec![100, 200]);
+        assert!(anim.frame_at(0).is_some());
+        assert!(anim.frame_at(150).is_some());
     }
 }

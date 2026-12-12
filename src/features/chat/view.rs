@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 use gpui_kit::*;
 
-use crate::app::AppState;
-use crate::features::chat::{ChatLine, ChatMessage, Segment, message_segments, resolve_name_color};
+use crate::app::{AppState, now_ms};
+use crate::features::chat::{
+    AnimatedEmote, ChatLine, ChatMessage, Segment, message_segments, resolve_name_color,
+};
 use crate::features::countdown::view::rgba_of;
 use crate::features::settings::{ChatSettings, font_system_name};
 
@@ -70,7 +72,8 @@ fn body_row(
     msg: &ChatMessage,
     font: &'static str,
     color: Rgba,
-    emotes: &HashMap<String, Arc<gpui_kit::Image>>,
+    emotes: &HashMap<String, AnimatedEmote>,
+    now: i64,
 ) -> Div {
     let font_size = cfg.font_size.max(1) as f32;
     let mut row = div()
@@ -92,8 +95,12 @@ fn body_row(
                 }
             }
             Segment::Emote { id, alt } => {
+                // Frame por reloj propio (ver `AnimatedEmote`): la
+                // animación interna de GPUI no corre sin foco del SO.
                 if cfg.show_emotes
-                    && let Some(image) = emotes.get(&id)
+                    && let Some(image) = emotes
+                        .get(&id)
+                        .and_then(|anim| anim.frame_at(now - msg.received_ms))
                 {
                     let height = font_size * 1.8 * cfg.emote_scale;
                     row = row.child(
@@ -126,8 +133,9 @@ fn message_view(
     cfg: &ChatSettings,
     msg: &ChatMessage,
     font: &'static str,
-    emotes: &HashMap<String, Arc<gpui_kit::Image>>,
+    emotes: &HashMap<String, AnimatedEmote>,
     badges: &HashMap<String, Arc<gpui_kit::Image>>,
+    now: i64,
 ) -> Div {
     let font_size = cfg.font_size.max(1) as f32;
     let text_color = text_color_of(cfg);
@@ -193,7 +201,7 @@ fn message_view(
         .gap(px(2.))
         .min_w_0()
         .child(user_row)
-        .child(body_row(cfg, msg, font, text_color, emotes));
+        .child(body_row(cfg, msg, font, text_color, emotes, now));
     if show_time && cfg.timestamp_position == "below" {
         column = column.child(time_div(cfg, msg, font));
     }
@@ -238,8 +246,9 @@ fn system_view(cfg: &ChatSettings, text: &str, error: bool, font: &'static str) 
 pub fn box_view(
     cfg: &ChatSettings,
     lines: &[ChatLine],
-    emotes: &HashMap<String, Arc<gpui_kit::Image>>,
+    emotes: &HashMap<String, AnimatedEmote>,
     badges: &HashMap<String, Arc<gpui_kit::Image>>,
+    now: i64,
 ) -> Div {
     let font = font_system_name(&cfg.font_family);
     let gap = if cfg.lite { 6. } else { 10. };
@@ -253,7 +262,9 @@ pub fn box_view(
         .py(px(12.));
     for line in lines {
         column = match line {
-            ChatLine::Message(msg) => column.child(message_view(cfg, msg, font, emotes, badges)),
+            ChatLine::Message(msg) => {
+                column.child(message_view(cfg, msg, font, emotes, badges, now))
+            }
             ChatLine::System { text, error, .. } => {
                 column.child(system_view(cfg, text, *error, font))
             }
@@ -277,6 +288,7 @@ impl Render for ChatOverlayView {
                 &state.chat_lines,
                 &state.emote_images,
                 &state.badge_images,
+                now_ms(),
             ))
     }
 }

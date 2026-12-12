@@ -10,7 +10,7 @@
 use gpui_kit::base::input::{Input, InputEditorStyle, InputEvent, InputState};
 use gpui_kit::*;
 
-use crate::app::AppState;
+use crate::app::{AppState, now_ms};
 use crate::features::chat::box_view as chat_box;
 use crate::features::chat::{
     ANIMATION_CHOICES, ChatStatus, FONT_CHOICES, choice_label, cycle_choice, mock_messages,
@@ -269,6 +269,12 @@ impl SettingsView {
     fn toggle_group(&mut self, index: usize, cx: &mut Context<Self>) {
         if let Some(open) = self.groups.get_mut(index) {
             *open = !*open;
+            let open_now = *open;
+            if index == GROUP_CHAT {
+                // La preview del chat anima emotes con el ticker: avisar
+                // al estado para que repinte a cadencia de frame.
+                self.update_state(cx, move |state| state.set_chat_preview_visible(open_now));
+            }
             cx.notify();
         }
     }
@@ -1630,6 +1636,7 @@ impl SettingsView {
                             &lines,
                             &state.emote_images,
                             &state.badge_images,
+                            now_ms(),
                         )),
                 );
         }

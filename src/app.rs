@@ -7,7 +7,7 @@
 //! bomba de audio de pngtuber-lite. La cuenta atrás se actualiza con un
 //! ticker de fondo que solo notifica cuando cambia el segundo mostrado.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,7 +15,8 @@ use async_channel::Receiver;
 use gpui_kit::*;
 
 use crate::features::chat::{
-    ChatEvent, ChatLine, ChatService, ChatStatus, decode_image, effective_max_messages,
+    AnimatedEmote, ChatEvent, ChatLine, ChatService, ChatStatus, decode_emote, decode_image,
+    effective_max_messages,
 };
 use crate::features::countdown::CountdownTimer;
 use crate::features::counter::{CounterEvent, CounterPollConfig, CounterService};
@@ -53,8 +54,15 @@ pub struct AppState {
     pub chat_lines: Vec<ChatLine>,
     pub chat_status: ChatStatus,
     pub chat_window: Option<AnyWindowHandle>,
-    /// PNG ya descargados por el hilo de imágenes, decodificados una vez.
-    pub emote_images: HashMap<String, Arc<gpui_kit::Image>>,
+    /// Emotes ya descargados por el hilo de imágenes, decodificados una vez
+    /// (con sus frames si son animados: ver `AnimatedEmote`).
+    pub emote_images: HashMap<String, AnimatedEmote>,
+    /// Ids de emote con más de un frame (para el ticker de animación).
+    pub animated_emote_ids: HashSet<String>,
+    /// La vista previa del chat está visible en ajustes (lo marca el grupo
+    /// al abrirse/cerrarse): con la ventana overlay o la preview a la
+    /// vista, el ticker corre a cadencia de frame.
+    pub chat_preview_visible: bool,
     pub badge_images: HashMap<String, Arc<gpui_kit::Image>>,
     /// Último número de espectadores conocido; `None` hasta la primera
     /// respuesta de decapi.me.
@@ -96,24 +104,31 @@ impl AppState {
         });
         let ticker = cx.spawn(async move |this, cx| {
             loop {
-                let running = this
+                // Cadencia: 50 ms solo si hay emotes animados a la vista
+                // (overlay abierta o preview del grupo Chat), 200 ms con
+                // la cuenta atrás corriendo, 500 ms en reposo.
+                let wait = this
                     .update(cx, |state, _| {
-                        state.countdown_timer.is_some() && !state.countdown_finished
+                        if state.chat_animating() {
+                            Duration::from_millis(50)
+                        } else if state.countdown_timer.is_some() && !state.countdown_finished {
+                            Duration::from_millis(200)
+                        } else {
+                            Duration::from_millis(500)
+                        }
                     })
-                    .unwrap_or(false);
-                let wait = if running {
-                    Duration::from_millis(200)
-                } else {
-                    Duration::from_millis(500)
-                };
+                    .unwrap_or(Duration::from_millis(500));
                 cx.background_executor().timer(wait).await;
                 let alive = this
                     .update(cx, |state, cx| {
                         let now = now_ms();
                         // El mismo ticker vence los mensajes del chat
-                        // cuando `message_timeout` está activo.
-                        let chat_changed = state.expire_chat(now);
-                        if state.tick_countdown(now) || chat_changed {
+                        // cuando `message_timeout` está activo y repinta
+                        // los frames de los emotes animados visibles.
+                        let mut changed = state.tick_countdown(now);
+                        changed |= state.expire_chat(now);
+                        changed |= state.chat_animating();
+                        if changed {
                             cx.notify();
                         }
                     })
@@ -133,6 +148,8 @@ impl AppState {
             chat_status: ChatStatus::Connecting,
             chat_window: None,
             emote_images: HashMap::new(),
+            animated_emote_ids: HashSet::new(),
+            chat_preview_visible: false,
             badge_images: HashMap::new(),
             viewers: None,
             counter_error: None,
@@ -506,6 +523,28 @@ impl AppState {
         true
     }
 
+    /// La vista previa del chat está abierta en ajustes (o no): lo marca
+    /// el grupo Chat al abrirse/cerrarse, para animar también ahí.
+    pub fn set_chat_preview_visible(&mut self, visible: bool) {
+        self.chat_preview_visible = visible;
+    }
+
+    /// Hay emotes animados visibles ahora (en la overlay o en la preview):
+    /// el ticker repinta a cadencia de frame. Sin ventana ni preview a la
+    /// vista no se repinta nada (presupuesto de CPU en reposo).
+    pub fn chat_animating(&self) -> bool {
+        if self.chat_window.is_none() && !self.chat_preview_visible {
+            return false;
+        }
+        self.chat_lines.iter().any(|line| match line {
+            ChatLine::Message(msg) => msg
+                .emote_ids
+                .iter()
+                .any(|id| self.animated_emote_ids.contains(id)),
+            ChatLine::System { .. } => false,
+        })
+    }
+
     /// Vence las líneas con `message_timeout` (0 = fijas, como en la web).
     /// Lo llama el ticker; `true` si algo salió de la lista.
     pub fn expire_chat(&mut self, now: i64) -> bool {
@@ -565,9 +604,12 @@ impl AppState {
                 if self.emote_images.contains_key(&id) {
                     return false;
                 }
-                match decode_image(bytes) {
-                    Some(image) => {
-                        self.emote_images.insert(id, image);
+                match decode_emote(bytes) {
+                    Some(anim) => {
+                        if anim.is_animated() {
+                            self.animated_emote_ids.insert(id.clone());
+                        }
+                        self.emote_images.insert(id, anim);
                         true
                     }
                     None => false,
