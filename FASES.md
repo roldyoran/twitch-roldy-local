@@ -34,7 +34,7 @@ Objetivo: ventana «Roldy · Chat» con el chat real de Twitch, sin navegador.
 - [x] Vista del chat: filas con badges, nombre coloreado, emotes inline, timestamps, `max_messages`
 - [x] Comandos del chat expuestos como eventos (los usará la Fase 3)
 - [x] Botón «Guardar canal» siempre visible arriba a la derecha de la ventana de ajustes: escribe la cuenta de Twitch, la valida y la persiste con aviso (además del auto-guardado al escribir). Es la única fuente del canal para Counter, Chat y Pets.
-- [x] Emotes animados: el CDN de Twitch devuelve GIF/WebP en la misma URL 3.0; se decodifican los frames (`AnimatedEmote`) y la vista los elige por reloj con el ticker a 50 ms — la animación interna de GPUI solo corre con la ventana enfocada y una overlay en OBS nunca lo está
+- [x] Emotes animados: el CDN de Twitch devuelve GIF/WebP en la misma URL 3.0; se decodifican los frames (`AnimatedEmote`) y la vista los elige por reloj — la animación interna de GPUI solo corre con la ventana enfocada y una overlay en OBS nunca lo está. El ticker duerme hasta el próximo cambio de frame (CPU medida 4,6 % antes de esta optimización; re-medir)
 - [ ] Prueba humana en OBS con chat real + medición de RAM
 - [ ] Animación de entrada y sombra de texto: sin equivalente en GPUI por ahora (se guardan; documentado en el README)
 

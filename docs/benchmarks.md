@@ -57,4 +57,5 @@ lo disponible en la fase vigente.
 
 | Fecha | Versión | Escenario | WS | Privada | CPU | Notas |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-12 | `968a4c3` | Chat con emotes animados (OBS) | — | 38,6 MB | 4,6 % (picos 6 %) | Task Manager (usuario). Era el repintado fijo a 50 ms del ticker + re-parseo de segmentos por render; optimizado en el commit siguiente, falta re-medir |
 | — | — | pendiente de primera medición | — | — | — | Fase 1 construida; falta descargar el artefacto y medir |

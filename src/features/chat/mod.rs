@@ -685,6 +685,9 @@ pub struct ChatMessage {
     /// Ids de emote que aparecen en el texto (de los rangos parseados):
     /// permite saber si hay emotes animados visibles sin re-parsear tags.
     pub emote_ids: Vec<String>,
+    /// Segmentos texto/emote ya troceados al recibir (con emotes): la
+    /// vista no re-parsea los rangos en cada repintado.
+    pub segments: Vec<Segment>,
     /// `true` si viene del broadcaster o un moderador (lo usará Pets).
     pub is_mod: bool,
     /// Marca `HH:MM` ya formateada al recibir (hora local en Windows).
@@ -772,6 +775,7 @@ pub fn mock_messages() -> Vec<ChatLine> {
                     .map(|r| r.emote_id)
                     .collect()
             }),
+            segments: message_segments(text, emotes, true),
             emotes_tag: emotes.map(str::to_string),
             msg_id: None,
             is_mod: false,
@@ -1062,6 +1066,12 @@ impl AnimatedEmote {
         let index = frame_index_at(&self.delays_ms, elapsed_ms);
         self.frames.get(index).or_else(|| self.frames.first())
     }
+
+    /// Ms que faltan para el próximo cambio de frame (`None` si es único).
+    /// El ticker duerme hasta ahí en vez de repintar a cadencia fija.
+    pub fn next_change_in(&self, elapsed_ms: i64) -> Option<i64> {
+        frame_boundary_in(&self.delays_ms, elapsed_ms)
+    }
 }
 
 /// Índice de frame para un instante dentro del ciclo (puro, con tests).
@@ -1084,6 +1094,28 @@ pub fn frame_index_at(delays_ms: &[u32], elapsed_ms: i64) -> usize {
         remaining -= span;
     }
     delays_ms.len() - 1
+}
+
+/// Ms hasta el próximo cambio de frame desde `elapsed_ms` (puro, con
+/// tests); `None` con un solo frame o ciclo vacío.
+pub fn frame_boundary_in(delays_ms: &[u32], elapsed_ms: i64) -> Option<i64> {
+    if delays_ms.len() <= 1 {
+        return None;
+    }
+    let effective = |delay: &u32| if *delay == 0 { 100 } else { i64::from(*delay) };
+    let total: i64 = delays_ms.iter().map(&effective).sum();
+    if total <= 0 {
+        return None;
+    }
+    let mut remaining = elapsed_ms.rem_euclid(total);
+    for delay in delays_ms {
+        let span = effective(delay);
+        if remaining < span {
+            return Some(span - remaining);
+        }
+        remaining -= span;
+    }
+    None
 }
 
 fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<AnimatedEmote> {
@@ -1324,6 +1356,7 @@ fn handle_line(
     send_event(
         events,
         ChatEvent::Message(ChatMessage {
+            segments: message_segments(&parsed.message, parsed.emotes_tag.as_deref(), true),
             badges: parsed.badges,
             emote_ids,
             emotes_tag: parsed.emotes_tag,
@@ -1796,6 +1829,13 @@ mod tests {
         assert_eq!(frame_index_at(&[0, 0], 150), 1);
         assert_eq!(frame_index_at(&[50], 10_000), 0);
         assert_eq!(frame_index_at(&[], 10_000), 0);
+        // Próximo cambio: lo que falta del frame en curso.
+        assert_eq!(frame_boundary_in(&delays, 0), Some(100));
+        assert_eq!(frame_boundary_in(&delays, 99), Some(1));
+        assert_eq!(frame_boundary_in(&delays, 100), Some(200));
+        assert_eq!(frame_boundary_in(&delays, 599), Some(1));
+        assert_eq!(frame_boundary_in(&delays, 600), Some(100));
+        assert_eq!(frame_boundary_in(&[50], 0), None);
     }
 
     #[test]

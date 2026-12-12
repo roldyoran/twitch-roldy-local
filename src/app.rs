@@ -16,7 +16,7 @@ use gpui_kit::*;
 
 use crate::features::chat::{
     AnimatedEmote, ChatEvent, ChatLine, ChatService, ChatStatus, decode_emote, decode_image,
-    effective_max_messages,
+    effective_max_messages, frame_index_at,
 };
 use crate::features::countdown::CountdownTimer;
 use crate::features::counter::{CounterEvent, CounterPollConfig, CounterService};
@@ -59,6 +59,9 @@ pub struct AppState {
     pub emote_images: HashMap<String, AnimatedEmote>,
     /// Ids de emote con más de un frame (para el ticker de animación).
     pub animated_emote_ids: HashSet<String>,
+    /// Último sello de frames notificado: el ticker duerme hasta el
+    /// próximo cambio real y no repinta si ningún frame cambió.
+    emote_stamp: u64,
     /// La vista previa del chat está visible en ajustes (lo marca el grupo
     /// al abrirse/cerrarse): con la ventana overlay o la preview a la
     /// vista, el ticker corre a cadencia de frame.
@@ -104,18 +107,21 @@ impl AppState {
         });
         let ticker = cx.spawn(async move |this, cx| {
             loop {
-                // Cadencia: 50 ms solo si hay emotes animados a la vista
-                // (overlay abierta o preview del grupo Chat), 200 ms con
-                // la cuenta atrás corriendo, 500 ms en reposo.
+                // Dormir hasta el próximo evento real: el cambio de frame
+                // de algún emote animado visible (nunca menos de 10 ms),
+                // la cuenta atrás corriendo (200 ms) o el reposo (500 ms).
+                // Repintar a cadencia fija disparaba el CPU sin animar más.
                 let wait = this
                     .update(cx, |state, _| {
-                        if state.chat_animating() {
-                            Duration::from_millis(50)
-                        } else if state.countdown_timer.is_some() && !state.countdown_finished {
-                            Duration::from_millis(200)
-                        } else {
-                            Duration::from_millis(500)
+                        let mut wait = Duration::from_millis(500);
+                        if state.countdown_timer.is_some() && !state.countdown_finished {
+                            wait = Duration::from_millis(200);
                         }
+                        if let Some(ms) = state.next_emote_change_ms(now_ms()) {
+                            let anim = Duration::from_millis(ms.clamp(10, 500) as u64);
+                            wait = wait.min(anim);
+                        }
+                        wait
                     })
                     .unwrap_or(Duration::from_millis(500));
                 cx.background_executor().timer(wait).await;
@@ -124,10 +130,16 @@ impl AppState {
                         let now = now_ms();
                         // El mismo ticker vence los mensajes del chat
                         // cuando `message_timeout` está activo y repinta
-                        // los frames de los emotes animados visibles.
+                        // solo si algún frame animado cambió de verdad.
                         let mut changed = state.tick_countdown(now);
                         changed |= state.expire_chat(now);
-                        changed |= state.chat_animating();
+                        if state.chat_animating() {
+                            let stamp = state.emote_frame_stamp(now);
+                            if stamp != state.emote_stamp {
+                                state.emote_stamp = stamp;
+                                changed = true;
+                            }
+                        }
                         if changed {
                             cx.notify();
                         }
@@ -149,6 +161,7 @@ impl AppState {
             chat_window: None,
             emote_images: HashMap::new(),
             animated_emote_ids: HashSet::new(),
+            emote_stamp: 0,
             chat_preview_visible: false,
             badge_images: HashMap::new(),
             viewers: None,
@@ -543,6 +556,47 @@ impl AppState {
                 .any(|id| self.animated_emote_ids.contains(id)),
             ChatLine::System { .. } => false,
         })
+    }
+
+    /// Ms hasta el próximo cambio de frame entre los emotes animados
+    /// visibles; `None` si no hay ninguno a la vista.
+    pub fn next_emote_change_ms(&self, now: i64) -> Option<i64> {
+        if !self.chat_animating() {
+            return None;
+        }
+        let mut best: Option<i64> = None;
+        for line in &self.chat_lines {
+            if let ChatLine::Message(msg) = line {
+                for id in &msg.emote_ids {
+                    if let Some(anim) = self.emote_images.get(id) {
+                        if let Some(ms) = anim.next_change_in(now - msg.received_ms) {
+                            best = Some(best.map_or(ms, |current| current.min(ms)));
+                        }
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// Sello de los frames visibles ahora: cambia solo cuando algún emote
+    /// animado cambia de frame (el ticker compara contra el último
+    /// notificado y no repinta en vano).
+    pub fn emote_frame_stamp(&self, now: i64) -> u64 {
+        let mut stamp: u64 = 0;
+        for line in &self.chat_lines {
+            if let ChatLine::Message(msg) = line {
+                for id in &msg.emote_ids {
+                    if let Some(anim) = self.emote_images.get(id) {
+                        let frame = frame_index_at(&anim.delays_ms, now - msg.received_ms);
+                        stamp = stamp
+                            .wrapping_mul(1_099_511_628_211)
+                            .wrapping_add(msg.id.wrapping_mul(131).wrapping_add(frame as u64));
+                    }
+                }
+            }
+        }
+        stamp
     }
 
     /// Vence las líneas con `message_timeout` (0 = fijas, como en la web).

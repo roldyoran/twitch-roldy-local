@@ -13,9 +13,7 @@ use std::sync::Arc;
 use gpui_kit::*;
 
 use crate::app::{AppState, now_ms};
-use crate::features::chat::{
-    AnimatedEmote, ChatLine, ChatMessage, Segment, message_segments, resolve_name_color,
-};
+use crate::features::chat::{AnimatedEmote, ChatLine, ChatMessage, Segment, resolve_name_color};
 use crate::features::countdown::view::rgba_of;
 use crate::features::settings::{ChatSettings, font_system_name};
 
@@ -87,32 +85,39 @@ fn body_row(
     if msg.is_action {
         row = row.child(word_div("*", font, font_size, color));
     }
-    for segment in message_segments(&msg.text, msg.emotes_tag.as_deref(), cfg.show_emotes) {
-        match segment {
-            Segment::Text(text) => {
-                for word in text.split_whitespace() {
-                    row = row.child(word_div(word, font, font_size, color));
+    // Segmentos precomputados al recibir el mensaje: acá no se re-parsea
+    // nada (con emotes animados visibles se repinta seguido).
+    if cfg.show_emotes {
+        for segment in &msg.segments {
+            match segment {
+                Segment::Text(text) => {
+                    for word in text.split_whitespace() {
+                        row = row.child(word_div(word, font, font_size, color));
+                    }
                 }
-            }
-            Segment::Emote { id, alt } => {
-                // Frame por reloj propio (ver `AnimatedEmote`): la
-                // animación interna de GPUI no corre sin foco del SO.
-                if cfg.show_emotes
-                    && let Some(image) = emotes
-                        .get(&id)
+                Segment::Emote { id, alt } => {
+                    // Frame por reloj propio (ver `AnimatedEmote`): la
+                    // animación interna de GPUI no corre sin foco del SO.
+                    if let Some(image) = emotes
+                        .get(id)
                         .and_then(|anim| anim.frame_at(now - msg.received_ms))
-                {
-                    let height = font_size * 1.8 * cfg.emote_scale;
-                    row = row.child(
-                        img(image.clone())
-                            .h(px(height.max(1.)))
-                            .flex_shrink_0()
-                            .object_fit(ObjectFit::Contain),
-                    );
-                    continue;
+                    {
+                        let height = font_size * 1.8 * cfg.emote_scale;
+                        row = row.child(
+                            img(image.clone())
+                                .h(px(height.max(1.)))
+                                .flex_shrink_0()
+                                .object_fit(ObjectFit::Contain),
+                        );
+                    } else {
+                        row = row.child(word_div(alt.as_str(), font, font_size, color));
+                    }
                 }
-                row = row.child(word_div(alt, font, font_size, color));
             }
+        }
+    } else {
+        for word in msg.text.split_whitespace() {
+            row = row.child(word_div(word, font, font_size, color));
         }
     }
     row
