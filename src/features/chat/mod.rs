@@ -1171,7 +1171,7 @@ fn static_frame(bytes: &[u8], format: ImageFormat) -> Option<Arc<gpui_kit::Rende
         ImageFormat::Webp => image::ImageFormat::WebP,
         _ => return None,
     };
-    let decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+    let mut decoder = image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
         .into_decoder()
         .ok()?;
     let orientation = decoder.orientation().ok()?;
