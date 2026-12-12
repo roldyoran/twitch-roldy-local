@@ -516,15 +516,29 @@ mod tests {
 
     #[test]
     fn sanitize_acota_y_repara() {
-        let mut s = Settings::default();
-        s.channel = "no válido".to_string();
-        s.countdown.minutes = 999;
-        s.countdown.bg_opacity = 2.0;
-        s.countdown.text_color = "basura".to_string();
-        s.counter.refresh_sec = 5;
-        s.counter.icon_color = "9c27b0".to_string();
-        s.chat.max_messages = 0;
-        s.pets.allowed_gens = vec![9, 3, 3, 1];
+        let mut s = Settings {
+            channel: "no válido".to_string(),
+            countdown: CountdownSettings {
+                minutes: 999,
+                bg_opacity: 2.0,
+                text_color: "basura".to_string(),
+                ..Default::default()
+            },
+            counter: CounterSettings {
+                refresh_sec: 5,
+                icon_color: "9c27b0".to_string(),
+                ..Default::default()
+            },
+            chat: ChatSettings {
+                max_messages: 0,
+                ..Default::default()
+            },
+            pets: PetsSettings {
+                allowed_gens: vec![9, 3, 3, 1],
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         s.sanitize();
         assert_eq!(s.channel, DEFAULT_CHANNEL);
         assert_eq!(s.countdown.minutes, 180);

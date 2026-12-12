@@ -239,20 +239,20 @@ impl AppState {
     }
 
     pub fn set_countdown_text_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.countdown.text_color {
-                self.settings.countdown.text_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.countdown.text_color
+        {
+            self.settings.countdown.text_color = color;
+            self.persist();
         }
     }
 
     pub fn set_countdown_bg_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.countdown.bg_color {
-                self.settings.countdown.bg_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.countdown.bg_color
+        {
+            self.settings.countdown.bg_color = color;
+            self.persist();
         }
     }
 
@@ -329,38 +329,38 @@ impl AppState {
     }
 
     pub fn set_counter_text_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.counter.text_color {
-                self.settings.counter.text_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.counter.text_color
+        {
+            self.settings.counter.text_color = color;
+            self.persist();
         }
     }
 
     pub fn set_counter_outline_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.counter.outline_color {
-                self.settings.counter.outline_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.counter.outline_color
+        {
+            self.settings.counter.outline_color = color;
+            self.persist();
         }
     }
 
     pub fn set_counter_bg_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.counter.bg_color {
-                self.settings.counter.bg_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.counter.bg_color
+        {
+            self.settings.counter.bg_color = color;
+            self.persist();
         }
     }
 
     pub fn set_counter_icon_color(&mut self, text: &str) {
-        if let Some(color) = validated_hex(text) {
-            if color != self.settings.counter.icon_color {
-                self.settings.counter.icon_color = color;
-                self.persist();
-            }
+        if let Some(color) = validated_hex(text)
+            && color != self.settings.counter.icon_color
+        {
+            self.settings.counter.icon_color = color;
+            self.persist();
         }
     }
 
