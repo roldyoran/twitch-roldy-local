@@ -693,10 +693,11 @@ pub struct ChatMessage {
     pub received_ms: i64,
 }
 
-/// Línea del chat: mensaje real o aviso de sistema.
+/// Línea del chat: mensaje real o aviso de sistema. El mensaje va en
+/// `Box` (clippy `large_enum_variant`: el enum vive en un `Vec`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChatLine {
-    Message(ChatMessage),
+    Message(Box<ChatMessage>),
     System {
         text: String,
         error: bool,
@@ -757,7 +758,7 @@ pub fn mock_messages() -> Vec<ChatLine> {
                 badges: &[(&str, &str)],
                 emotes: Option<&str>,
                 is_action: bool| {
-        ChatLine::Message(ChatMessage {
+        ChatLine::Message(Box::new(ChatMessage {
             badges: badges
                 .iter()
                 .map(|(set_id, version)| BadgeRef {
@@ -782,7 +783,7 @@ pub fn mock_messages() -> Vec<ChatLine> {
             color: color.to_string(),
             text: text.to_string(),
             is_action,
-        })
+        }))
     };
     vec![
         line(
@@ -1086,7 +1087,6 @@ pub fn frame_index_at(delays_ms: &[u32], elapsed_ms: i64) -> usize {
 }
 
 fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<AnimatedEmote> {
-    use image::AnimationDecoder as _;
     use image::ImageEncoder as _;
 
     let mut frames = Vec::new();
@@ -1100,7 +1100,7 @@ fn collect_frames<'a>(decoder: impl image::AnimationDecoder<'a>) -> Option<Anima
         let (width, height) = (buffer.width(), buffer.height());
         let mut png_bytes = Vec::new();
         {
-            let mut encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
+            let encoder = image::codecs::png::PngEncoder::new(&mut png_bytes);
             if encoder
                 .write_image(
                     buffer.as_raw(),

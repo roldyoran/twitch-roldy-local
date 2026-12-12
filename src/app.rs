@@ -564,7 +564,7 @@ impl AppState {
     fn on_chat_event(&mut self, event: ChatEvent) -> bool {
         match event {
             ChatEvent::Message(msg) => {
-                self.chat_lines.push(ChatLine::Message(msg));
+                self.chat_lines.push(ChatLine::Message(Box::new(msg)));
                 self.trim_chat();
                 true
             }
