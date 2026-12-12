@@ -96,7 +96,7 @@ impl AppState {
             }
         });
 
-        let mut state = Self {
+        let state = Self {
             settings,
             paths,
             counter,

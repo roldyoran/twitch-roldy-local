@@ -66,10 +66,10 @@ pub fn open_control(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<()>
     }
 
     let view_state = state.clone();
-    let handle = cx.open_window(
-        options(CONTROL_TITLE, 1120., 720., 900., 600., false, cx),
-        move |window, cx| cx.new(|cx| SettingsView::new(view_state, window, cx)),
-    )?;
+    let opts = options(CONTROL_TITLE, 1120., 720., 900., 600., false, cx);
+    let handle = cx.open_window(opts, move |window, cx| {
+        cx.new(|cx| SettingsView::new(view_state, window, cx))
+    })?;
     let handle: AnyWindowHandle = handle.into();
     let _ = handle.update(cx, |_, window, cx| {
         // La X nativa cierra toda la app, igual que «Salir de la app».
@@ -104,10 +104,10 @@ pub fn open_countdown(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<(
 
     let view_state = state.clone();
     let clear_state = state.clone();
-    let handle = cx.open_window(
-        options(COUNTDOWN_TITLE, 640., 240., 340., 150., true, cx),
-        move |_, cx| cx.new(|cx| CountdownOverlayView::new(view_state, cx)),
-    )?;
+    let opts = options(COUNTDOWN_TITLE, 640., 240., 340., 150., true, cx);
+    let handle = cx.open_window(opts, move |_, cx| {
+        cx.new(|cx| CountdownOverlayView::new(view_state, cx))
+    })?;
     let handle: AnyWindowHandle = handle.into();
     let _ = handle.update(cx, |_, window, cx| {
         window.on_window_should_close(cx, move |_, cx| {
@@ -143,10 +143,10 @@ pub fn open_counter(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<()>
 
     let view_state = state.clone();
     let clear_state = state.clone();
-    let handle = cx.open_window(
-        options(COUNTER_TITLE, 440., 180., 280., 120., true, cx),
-        move |_, cx| cx.new(|cx| CounterOverlayView::new(view_state, cx)),
-    )?;
+    let opts = options(COUNTER_TITLE, 440., 180., 280., 120., true, cx);
+    let handle = cx.open_window(opts, move |_, cx| {
+        cx.new(|cx| CounterOverlayView::new(view_state, cx))
+    })?;
     let handle: AnyWindowHandle = handle.into();
     let _ = handle.update(cx, |_, window, cx| {
         window.on_window_should_close(cx, move |_, cx| {

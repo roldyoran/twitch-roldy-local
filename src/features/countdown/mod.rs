@@ -7,6 +7,7 @@
 pub mod view;
 
 pub use view::CountdownOverlayView;
+pub use view::box_view;
 
 /// Segundos restantes hasta `deadline_ms` vistos desde `now_ms`, con
 /// redondeo hacia arriba: a falta de 0,2 s todavía queda 1.

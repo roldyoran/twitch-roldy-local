@@ -6,6 +6,7 @@
 pub mod view;
 
 pub use view::CounterOverlayView;
+pub use view::box_view;
 
 use std::sync::mpsc;
 use std::time::Duration;
