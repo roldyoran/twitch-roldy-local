@@ -184,7 +184,7 @@ pub fn open_chat(state: Entity<AppState>, cx: &mut App) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    let width = f32::from(state.read(cx).settings.chat.width.max(280));
+    let width = state.read(cx).settings.chat.width.max(280) as f32;
     let view_state = state.clone();
     let clear_state = state.clone();
     let opts = options(CHAT_TITLE, width, 600., 280., 220., true, cx);

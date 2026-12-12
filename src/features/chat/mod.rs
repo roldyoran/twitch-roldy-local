@@ -1308,10 +1308,11 @@ fn chat_owner_loop(
             }
         }
 
-        if wait_before_reconnect
-            && !reconnect_wait(&rx, &mut current, current.clone().unwrap_or(channel))
-        {
-            break;
+        if wait_before_reconnect {
+            let fallback = current.clone().unwrap_or(channel);
+            if !reconnect_wait(&rx, &mut current, fallback) {
+                break;
+            }
         }
     }
 }

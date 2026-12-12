@@ -116,7 +116,7 @@ fn time_div(cfg: &ChatSettings, msg: &ChatMessage, font: &'static str) -> Div {
         .font_family(font)
         .font_weight(FontWeight::NORMAL)
         .text_color(text_color_of(cfg).opacity(0.6))
-        .text_size(px((f32::from(cfg.font_size.max(1)) * 0.75).max(1.)))
+        .text_size(px((cfg.font_size.max(1) as f32 * 0.75).max(1.)))
         .flex_shrink_0()
         .child(msg.timestamp.clone())
 }
@@ -202,7 +202,7 @@ fn message_view(
     let mut card = div()
         .flex()
         .flex_col()
-        .rounded(px(f32::from(cfg.border_radius)))
+        .rounded(px(cfg.border_radius as f32))
         .py(px(py))
         .px(px(px_))
         .child(column);
@@ -226,7 +226,7 @@ fn system_view(cfg: &ChatSettings, text: &str, error: bool, font: &'static str) 
             div()
                 .font_family(font)
                 .text_color(if error { rgb(0xff6b6b) } else { rgb(0xdddddd) })
-                .text_size(px((f32::from(cfg.font_size.max(1)) * 0.85).max(1.)))
+                .text_size(px((cfg.font_size.max(1) as f32 * 0.85).max(1.)))
                 .child(text.to_string()),
         )
 }
@@ -248,7 +248,7 @@ pub fn box_view(
         .flex()
         .flex_col()
         .gap(px(gap))
-        .w(px(f32::from(cfg.width.max(1))))
+        .w(px(cfg.width.max(1) as f32))
         .px(px(12.))
         .py(px(12.));
     for line in lines {

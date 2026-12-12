@@ -13,8 +13,7 @@ use gpui_kit::*;
 use crate::app::AppState;
 use crate::features::chat::box_view as chat_box;
 use crate::features::chat::{
-    ANIMATION_CHOICES, ChatStatus, FONT_CHOICES, THEME_CHOICES, TIMESTAMP_POSITION_CHOICES,
-    USERNAME_MODE_CHOICES, choice_label, cycle_choice, mock_messages,
+    ANIMATION_CHOICES, ChatStatus, FONT_CHOICES, choice_label, cycle_choice, mock_messages,
 };
 use crate::features::countdown::box_view as countdown_box;
 use crate::features::counter::box_view as counter_box;
@@ -317,8 +316,9 @@ impl SettingsView {
         let text = self.channel_input.read(cx).value().to_string();
         match normalize_channel(&text) {
             Some(channel) => {
+                let saved = channel.clone();
                 self.update_state(cx, move |state| state.set_channel(&channel));
-                self.channel_feedback = Some(format!("Canal guardado: #{channel}"));
+                self.channel_feedback = Some(format!("Canal guardado: #{saved}"));
                 self.channel_feedback_error = false;
             }
             None => {
