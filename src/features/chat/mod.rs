@@ -155,10 +155,10 @@ pub fn parse_irc_tags(raw_tags: &str) -> HashMap<String, String> {
         return tags;
     }
     for pair in raw_tags.split(';') {
-        if let Some((key, value)) = pair.split_once('=') {
-            if !key.is_empty() {
-                tags.insert(key.to_string(), value.to_string());
-            }
+        if let Some((key, value)) = pair.split_once('=')
+            && !key.is_empty()
+        {
+            tags.insert(key.to_string(), value.to_string());
         }
     }
     tags
@@ -559,10 +559,10 @@ pub fn badge_image_url(map: &BadgeMap, set_id: &str, version: &str) -> Option<St
             .filter_map(|key| key.parse::<i64>().ok())
             .filter(|tier| *tier <= wanted)
             .max();
-        if let Some(tier) = lower {
-            if let Some(url) = set.get(&tier.to_string()) {
-                return Some(url.clone());
-            }
+        if let Some(tier) = lower
+            && let Some(url) = set.get(&tier.to_string())
+        {
+            return Some(url.clone());
         }
     }
     set.get("*").cloned()
@@ -1017,18 +1017,17 @@ fn load_badge_map(cache_dir: &Path) -> BadgeMap {
     let mut map = BadgeMap::new();
     seed_fallback(&mut map);
     let file = cache_dir.join("badges.json");
-    if let Ok(text) = fs::read_to_string(&file) {
-        if merge_global_json(&mut map, &text) {
-            return map;
-        }
+    if let Ok(text) = fs::read_to_string(&file)
+        && merge_global_json(&mut map, &text)
+    {
+        return map;
     }
-    if let Ok(bytes) = fetch_bytes(BADGE_JSON_URL) {
-        if let Ok(text) = String::from_utf8(bytes) {
-            if merge_global_json(&mut map, &text) {
-                let _ = fs::create_dir_all(cache_dir);
-                let _ = fs::write(&file, &text);
-            }
-        }
+    if let Ok(bytes) = fetch_bytes(BADGE_JSON_URL)
+        && let Ok(text) = String::from_utf8(bytes)
+        && merge_global_json(&mut map, &text)
+    {
+        let _ = fs::create_dir_all(cache_dir);
+        let _ = fs::write(&file, &text);
     }
     map
 }
@@ -1285,10 +1284,10 @@ fn chat_owner_loop(
                 Ok(tungstenite::Message::Close(_)) => break 'read,
                 Ok(_) => {}
                 Err(error) => {
-                    if let tungstenite::Error::Io(io_error) = &error {
-                        if matches!(io_error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) {
-                            continue 'read;
-                        }
+                    if let tungstenite::Error::Io(io_error) = &error
+                        && matches!(io_error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut)
+                    {
+                        continue 'read;
                     }
                     send_event(
                         &events,
@@ -1562,8 +1561,10 @@ mod tests {
 
     #[test]
     fn lite_recorta_el_maximo_a_16() {
-        let mut cfg = ChatSettings::default();
-        cfg.max_messages = 100;
+        let mut cfg = ChatSettings {
+            max_messages: 100,
+            ..Default::default()
+        };
         assert_eq!(effective_max_messages(&cfg), 100);
         cfg.lite = true;
         assert_eq!(effective_max_messages(&cfg), 16);

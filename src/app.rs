@@ -821,7 +821,7 @@ impl AppState {
             self.settings.chat.animation = "none".to_string();
             self.settings.chat.compact = true;
             self.settings.chat.stroke = false;
-            self.settings.chat.max_messages = self.settings.chat.max_messages.min(16).max(10);
+            self.settings.chat.max_messages = self.settings.chat.max_messages.clamp(10, 16);
         }
         self.persist();
         self.trim_chat();

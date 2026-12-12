@@ -92,17 +92,17 @@ fn body_row(
                 }
             }
             Segment::Emote { id, alt } => {
-                if cfg.show_emotes {
-                    if let Some(image) = emotes.get(&id) {
-                        let height = font_size * 1.8 * cfg.emote_scale;
-                        row = row.child(
-                            img(image.clone())
-                                .h(px(height.max(1.)))
-                                .flex_shrink_0()
-                                .object_fit(ObjectFit::Contain),
-                        );
-                        continue;
-                    }
+                if cfg.show_emotes
+                    && let Some(image) = emotes.get(&id)
+                {
+                    let height = font_size * 1.8 * cfg.emote_scale;
+                    row = row.child(
+                        img(image.clone())
+                            .h(px(height.max(1.)))
+                            .flex_shrink_0()
+                            .object_fit(ObjectFit::Contain),
+                    );
+                    continue;
                 }
                 row = row.child(word_div(alt, font, font_size, color));
             }
